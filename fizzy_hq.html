@@ -101,8 +101,16 @@ tr.mine td{color:var(--lime)}
       <div style="flex:1"><label>Algorithm</label><br>
         <select id="algo" style="width:100%"><option value="rx">RandomX rx/0 (fast mode)</option><option value="fizzy">FIZZYHASH</option></select></div>
     </div>
-    <label>Threads: <b id="thLbl">auto (fastest)</b></label>
-    <input type="range" id="threads" min="0" max="16" value="0" style="width:100%">
+    <label>Thread counter <span style="color:var(--dim)">(you set it; applies live while mining)</span></label>
+    <div class="row" style="margin:6px 0 2px;gap:8px">
+      <button class="btn ghost" id="thDown" style="width:46px;font-size:20px;padding:6px 0" title="One thread less">−</button>
+      <div style="text-align:center;min-width:96px"><div id="thNum" style="font-size:34px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums">–</div>
+        <div style="font-size:11px;color:var(--dim)">of <span id="thMax">–</span> threads</div></div>
+      <button class="btn ghost" id="thUp" style="width:46px;font-size:20px;padding:6px 0" title="One thread more">+</button>
+      <input id="thIn" inputmode="numeric" style="width:64px" title="Type a thread count and press Enter">
+      <button class="btn ghost" id="thStd" style="padding:8px 10px">Standard (<span id="thStdN">–</span>)</button>
+    </div>
+    <div id="thNote" style="font-size:12px;color:var(--dim);min-height:16px">Running: <b id="thRun">–</b></div>
     <div class="row" style="margin:12px 0">
       <button class="btn go" id="bStart">▶ Start mining</button>
       <button class="btn stop" id="bStop">■ Stop</button>
@@ -240,7 +248,9 @@ function render(d){
   // control
   if(d.mining){$("algo").value=d.algo;$("algo").disabled=true;if(!calc.set){$("eA").value=d.algo;calc.set=1}}else $("algo").disabled=false;
   $("phase").textContent=d.phase;$("bStart").disabled=d.mining;$("bStop").disabled=!d.mining;
-  $("threads").max=d.cpus;$("cpuInfo").textContent=d.cpus+" logical CPUs";$("speedmode").textContent=d.speedmode||"–";
+  OWN=d.owner_threads;$("thMax").textContent=d.cpus;$("thStdN").textContent=d.standard_threads;
+  if(!thBusy)$("thNum").textContent=d.owner_threads;
+  $("thRun").textContent=d.mining?(d.threads||"starting")+" threads"+(d.threads&&d.threads!=d.owner_threads?" (switching to "+d.owner_threads+"…)":""):"not mining - "+d.owner_threads+" threads when you press Start";$("cpuInfo").textContent=d.cpus+" logical CPUs";$("speedmode").textContent=d.speedmode||"–";
   $("uptime").textContent=dur(d.uptime);
   if(d.cpu!=null){$("gCpu").textContent=d.cpu+"%";$("bCpu").style.width=d.cpu+"%"}
   if(d.ram){const p=100*d.ram.used/d.ram.total;$("gRam").textContent=d.ram.used.toFixed(1)+" / "+d.ram.total.toFixed(1)+" GB";$("bRam").style.width=p+"%"}
@@ -289,8 +299,14 @@ function calc(){
 async function tick(){try{render(await api("/api/full"))}catch(e){setPill("Node","dashboard offline","bad","Node")}}
 
 /* ---------- actions ---------- */
-$("threads").oninput=e=>$("thLbl").textContent=+e.target.value?e.target.value+" threads":"auto (fastest)";
-$("bStart").onclick=()=>api("/api/start",{threads:+$("threads").value,algo:$("algo").value}).then(tick);
+let OWN=0,thBusy=0;
+async function setThreads(n){if(!D)return;n=Math.max(1,Math.min(D.cpus,Math.round(n)));thBusy=1;$("thNum").textContent=n;
+  const r=await api("/api/threads",{threads:n});thBusy=0;if(r.ok){OWN=r.threads;tick()}}
+$("thUp").onclick=()=>setThreads((+$("thNum").textContent||OWN)+1);
+$("thDown").onclick=()=>setThreads((+$("thNum").textContent||OWN)-1);
+$("thStd").onclick=()=>D&&setThreads(D.standard_threads);
+$("thIn").onkeydown=e=>{if(e.key=="Enter"&&+e.target.value){setThreads(+e.target.value);e.target.value=""}};
+$("bStart").onclick=()=>api("/api/start",{threads:0,algo:$("algo").value}).then(tick);
 $("bStop").onclick=()=>api("/api/stop",{}).then(tick);
 $("bNode").onclick=()=>api("/api/node",{});
 $("bCopy").onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText($("wAddr").textContent);$("bCopy").textContent="Copied";setTimeout(()=>$("bCopy").textContent="Copy",1200)};

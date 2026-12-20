@@ -67,7 +67,7 @@ input[type=range]{accent-color:var(--pink);width:160px}
 <div class="grid">
  <div class="card full" style="--c:var(--lime)"><div class="btns">
   <button id="go">&#9654; START MINER</button><button id="stop" disabled>&#9632; STOP MINER</button>
-  <label class="sub">Algorithm: <select id="algo" style="background:#0d1220;color:inherit;border:1px solid #333;border-radius:6px;padding:3px"><option value="rx">RandomX (rx/0)</option><option value="fizzy">FIZZYHASH</option></select></label> <label class="sub">Threads: <b id="thv" style="color:var(--ink)">Auto (fastest)</b> <input id="th" type="range" min="0" value="0"></label>
+  <label class="sub">Algorithm: <select id="algo" style="background:#0d1220;color:inherit;border:1px solid #333;border-radius:6px;padding:3px"><option value="rx">RandomX (rx/0)</option><option value="fizzy">FIZZYHASH</option></select></label> <label class="sub">Threads: <b id="thv" style="color:var(--ink)">Standard (all minus 2)</b> <input id="th" type="range" min="0" value="0"></label>
   <span class="sub" id="phase"></span></div>
   <div class="note" style="margin-top:10px">Mining to: <span class="mono" id="addr">-</span></div></div>
  <div class="card" style="--c:var(--cyan)"><div class="lab">Your hashrate</div><div class="val"><span id="hr">0</span> <small>H/s</small></div><div class="note" id="per"></div></div>
@@ -89,7 +89,7 @@ function fmt(n){return Math.round(n).toLocaleString('en-US')}
 function esc(s){return String(s).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
 var inited=false,busy=false;
 function post(p,b){return fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})})}
-function thl(v){return +v?v:'Auto (fastest)'}
+function thl(v){return +v?v:'Standard (all minus 2)'}
 $('th').oninput=function(){$('thv').textContent=thl(this.value)};
 $('go').onclick=function(){this.disabled=true;$('phase').textContent='starting...';post('/api/start',{threads:+$('th').value,algo:$('algo').value})};
 $('stop').onclick=function(){this.disabled=true;post('/api/stop')};

@@ -15,6 +15,7 @@ A CPU-only proof-of-work cryptocurrency with two independent mining algorithms: 
 | Signatures | Ed25519, mainnet-bound |
 | Wallet encryption | ChaCha20-Poly1305 + scrypt |
 | Node port | 8645 |
+| Mining threads | Standard: all CPU threads minus 2 (e.g. 16-thread CPU mines with 14) |
 
 **Mainnet launched:** 2026-12-20 09:30 UTC
 **Genesis hash:** `e3c0171998eff48f1d529bd2d70d6e3fc7c4c27ebdb511229f83b66ab14c1b66`

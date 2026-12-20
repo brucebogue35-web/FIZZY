@@ -81,6 +81,8 @@ def reader(proc):
             continue
         log(line)
         try:
+            if line.startswith("Threads now "):
+                S["threads"] = int(line.split()[2])
             if line.startswith(("Using ", "Fastest: ")):
                 S["threads"] = int(line.split()[1])
             if line.startswith("Finding the fastest"):
@@ -92,6 +94,8 @@ def reader(proc):
             if line.startswith("height ") and "H/s" in line:
                 p = line.split()
                 S["work_h"], S["work_diff"], S["hps"] = int(p[1]), int(p[3]), float(p[4])
+                if "threads" in p:
+                    S["threads"] = int(p[p.index("threads") + 1])
                 S["hist"] = (S["hist"] + [S["hps"]])[-90:]
             elif "block ACCEPTED" in line:
                 S["found"] += 1
@@ -113,7 +117,7 @@ def do_start(threads, algo="rx"):
             S["phase"] = "idle"
             return
         addr = address()
-        threads = max(0, min(int(threads or 0), os.cpu_count() or 2))  # 0 = auto (fastest)
+        threads = max(0, min(int(threads or 0), os.cpu_count() or 2))  # 0 = FIZZY standard: all CPU threads minus 2
         S.update(speedmode="", threads=threads, hps=0.0, hist=[], found=0, rejected=0, since=time.time())
         p = subprocess.Popen([sys.executable, "-u", "fizzy_miner.py", "--node", NODE_URL, "--address", addr,
                               "--threads", str(threads), "--parent", str(os.getpid()), "--slice", "5", "--algo", "fizzy" if algo == "fizzy" else "rx"], cwd=HERE, creationflags=FLAGS,

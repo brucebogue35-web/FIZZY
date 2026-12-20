@@ -19,7 +19,7 @@ set /p AL=Algorithm: 1 = RandomX rx/0, 2 = FIZZYHASH, Enter for RandomX:
 if "%AL%"=="2" set ALGO=fizzy
 set TH=
 set T=
-set /p T=Threads, Enter for automatic:
+set /p T=Threads, Enter for standard (all CPU threads minus 2):
 if not "%T%"=="" set TH=--threads %T%
 echo.
 echo Mining to %ADDR%

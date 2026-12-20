@@ -123,6 +123,10 @@ def full():
         HIST.append((int(time.time()), st["hps"]))
         del HIST[:-600]
     st["chart"] = HIST[-300:]
+    import fizzy_miner
+    cpus = os.cpu_count() or 2
+    st["standard_threads"] = fizzy_miner.standard_threads(cpus)
+    st["owner_threads"] = fizzy_miner.ThreadControl.saved() or st["standard_threads"]
     st["cpu"] = cpu_percent()
     st["ram"] = ram()
     st["security"] = security()
@@ -226,6 +230,17 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/node":
             threading.Thread(target=ensure_node, daemon=True).start()
             return self.send({"ok": True})
+        if self.path == "/api/threads":
+            try:
+                n = max(1, min(os.cpu_count() or 2, int(body.get("threads", 0))))
+            except (TypeError, ValueError):
+                return self.send({"ok": False, "msg": "bad number"})
+            import fizzy_miner
+            with open(fizzy_miner.CONTROL_FILE, "w") as f:
+                json.dump({"threads": n}, f)
+            MD.log("THREADS set to %d by owner%s" % (n, "" if S.get("miner_proc") and S["miner_proc"].poll() is None
+                                                     else " (used when mining starts)"))
+            return self.send({"ok": True, "threads": n})
         if self.path == "/api/send":
             ok, msg = do_send(str(body.get("to", "")), str(body.get("amount", "")), str(body.get("password", "")))
             return self.send({"ok": ok, "msg": msg})
