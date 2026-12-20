@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FIZZY (FZY) Dashboard - DEMO</title>
+<meta name="claude:search" content="A colourful neon demo dashboard for a fictional CPU-mined cryptocurrency called FIZZY (FZY). It shows live-updating simulated hashrate, block feed, difficulty, supply, mempool and peers with floating soda bubbles. All numbers are fake demo data. Resembles a crypto mining or block explorer dashboard.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0b0618;--card:#171030;--ink:#f3ecff;--mut:#9c8cc8;--pink:#ff3ea5;--cyan:#27e1ff;--lime:#b6ff3b;--orange:#ff9f1c;--violet:#9b5cff}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 700px at 80% -10%,#3a1580 0%,transparent 60%),radial-gradient(900px 600px at -10% 110%,#0b4a73 0%,transparent 55%),var(--bg);color:var(--ink);font-family:system-ui,Segoe UI,Roboto,sans-serif;min-height:100vh;overflow-x:hidden}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="bub" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0"></canvas>
+<style>
+.wrap{position:relative;z-index:1;max-width:1180px;margin:0 auto;padding:22px 16px 40px}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:6px}
+.logo{width:54px;height:54px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#fff 0 8%,var(--cyan) 20%,var(--violet) 60%,var(--pink));box-shadow:0 0 30px #9b5cff99;display:grid;place-items:center;font-weight:900;font-size:15px;color:#190a3a;animation:bob 3s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-5px)}}
+h1{margin:0;font-size:32px;letter-spacing:2px;background:linear-gradient(90deg,var(--pink),var(--orange),var(--lime),var(--cyan));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--mut);font-size:13px}
+.pill{margin-left:auto;display:flex;gap:8px;align-items:center;font-size:12px}
+.pill b{padding:5px 10px;border-radius:99px;background:#27e1ff22;border:1px solid var(--cyan);color:var(--cyan)}
+.pill i{padding:5px 10px;border-radius:99px;font-style:normal;background:#ff3ea522;border:1px solid var(--pink);color:var(--pink)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--lime);margin-right:6px;animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:16px}
+.card{background:linear-gradient(160deg,#1c1340ee,#120b2bee);border:1px solid #ffffff14;border-radius:18px;padding:16px;position:relative;overflow:hidden}
+.card::before{content:"";position:absolute;left:0;top:0;right:0;height:3px;background:var(--c,var(--pink))}
+.lab{font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--mut)}
+.val{font-size:30px;font-weight:800;margin-top:6px;color:var(--c,var(--pink));text-shadow:0 0 18px color-mix(in srgb,var(--c,var(--pink)) 50%,transparent)}
+.val small{font-size:14px;color:var(--mut);font-weight:600}
+.note{font-size:12px;color:var(--mut);margin-top:4px}
+.wide{grid-column:span 2}.full{grid-column:1/-1}
+h2{margin:0 0 10px;font-size:14px;letter-spacing:1.5px;text-transform:uppercase;color:var(--ink)}
+svg text{fill:#9c8cc8;font-size:10px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:10px;font-size:13px;align-items:center}
+.row:nth-child(odd){background:#ffffff0a}
+.row.new{animation:in .8s}
+@keyframes in{from{background:#b6ff3b55;transform:translateX(-10px)}}
+.h{font-family:ui-monospace,Consolas,monospace;color:var(--cyan)}
+.tag{padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700}
+.bar{height:12px;border-radius:99px;background:#ffffff14;overflow:hidden;margin-top:8px}
+.bar>div{height:100%;border-radius:99px;background:linear-gradient(90deg,var(--pink),var(--orange),var(--lime));transition:width .6s}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--mut);margin-top:6px;flex-wrap:wrap}
+.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:var(--k)}
+@media(max-width:860px){.grid{grid-template-columns:repeat(2,1fr)}.wide{grid-column:span 2}}
+@media(max-width:480px){.grid{grid-template-columns:1fr}.wide{grid-column:auto}h1{font-size:26px}}
+</style>
+<div class="wrap">
+<header>
+ <div class="logo">FZY</div>
+ <div><h1>FIZZY</h1><div class="sub">CPU-only coin &middot; FIZZYHASH v1 &middot; 20 min blocks (hard mode)</div></div>
+ <div class="pill"><i>DEMO / FAKE DATA</i><b><span class="dot"></span>node http://localhost:8645</b></div>
+</header>
+
+<div class="grid">
+ <div class="card" style="--c:var(--pink)"><div class="lab">Block height</div><div class="val" id="height">0</div><div class="note" id="age">last block 0s ago</div></div>
+ <div class="card" style="--c:var(--cyan)"><div class="lab">Network hashrate</div><div class="val"><span id="hr">0</span> <small>H/s</small></div><div class="note">simulated, ~560 H/s per thread</div></div>
+ <div class="card" style="--c:var(--lime)"><div class="lab">Supply</div><div class="val"><span id="supply">0</span> <small>FZY</small></div><div class="note">50 FZY per block</div></div>
+ <div class="card" style="--c:var(--orange)"><div class="lab">Difficulty</div><div class="val" id="diff">0</div><div class="note" id="retarget">retarget in 10 blocks</div></div>
+
+ <div class="card wide" style="--c:var(--violet)">
+  <h2>Hashrate (last 60 samples)</h2>
+  <svg id="chart" viewBox="0 0 560 190" width="100%" height="190" role="img" aria-label="Hashrate line chart, demo data"></svg>
+  <div class="legend"><span style="--k:var(--cyan)">Network</span><span style="--k:var(--pink)">Your miner</span></div>
+ </div>
+
+ <div class="card wide" style="--c:var(--cyan)">
+  <h2>Latest blocks</h2>
+  <div id="blocks"></div>
+ </div>
+
+ <div class="card" style="--c:var(--pink)"><div class="lab">Mempool</div><div class="val" id="mem">0 <small>tx</small></div><div class="note">max 200 per block, min fee 0.0001</div></div>
+ <div class="card" style="--c:var(--lime)"><div class="lab">Peers</div><div class="val" id="peers">3</div><div class="note">added by hand</div></div>
+ <div class="card" style="--c:var(--orange)"><div class="lab">Your balance</div><div class="val"><span id="bal">0</span> <small>FZY</small></div><div class="note">FZY3f9a...c21e (demo)</div></div>
+ <div class="card" style="--c:var(--cyan)"><div class="lab">Next halving</div><div class="val" id="halv">420,000</div><div class="note">blocks to go</div><div class="bar"><div id="hbar" style="width:0%"></div></div></div>
+
+ <div class="card wide" style="--c:var(--lime)">
+  <h2>Miner threads</h2>
+  <div id="threads"></div>
+ </div>
+ <div class="card wide" style="--c:var(--pink)">
+  <h2>Recent transfers</h2>
+  <div id="txs"></div>
+ </div>
+</div>
+</div>
+
+<script>
+(function(){
+var C=['#ff3ea5','#27e1ff','#b6ff3b','#ff9f1c','#9b5cff'];
+var $=function(i){return document.getElementById(i)};
+function hex(n){var s='';for(var i=0;i<n;i++)s+='0123456789abcdef'[Math.floor(Math.random()*16)];return s}
+function fmt(n){return Math.round(n).toLocaleString('en-US')}
+var height=1337,supply=1337*50,diff=1840,net=[],mine=[],lastT=Date.now(),mem=7,bal=412.5;
+for(var i=0;i<60;i++){net.push(2200+Math.random()*500);mine.push(1500+Math.random()*120)}
+var blocks=[],txs=[];
+function addBlock(){
+ height++;supply+=50;mem=Math.max(0,mem-Math.floor(Math.random()*6)+Math.floor(Math.random()*5));
+ var mineMine=Math.random()<.35; if(mineMine)bal+=50;
+ blocks.unshift({h:height,hash:'0000'+hex(10),tx:Math.floor(Math.random()*9),by:mineMine?'you':'peer'+(1+Math.floor(Math.random()*3)),mine:mineMine});
+ blocks=blocks.slice(0,6);
+ if(height%10===0)diff=Math.round(diff*(0.85+Math.random()*0.3));
+ lastT=Date.now();
+ if(Math.random()<.7){txs.unshift({a:'FZY'+hex(6)+'...',b:'FZY'+hex(6)+'...',amt:(Math.random()*40+.1).toFixed(2)});txs=txs.slice(0,5)}
+ renderBlocks();renderTx();
+}
+function renderBlocks(){
+ $('blocks').innerHTML=blocks.map(function(b,i){return '<div class="row'+(i===0?' new':'')+'"><span style="color:var(--pink);font-weight:700">#'+b.h+'</span><span class="h">'+b.hash+'...</span><span>'+b.tx+' tx</span><span class="tag" style="background:'+(b.mine?'#b6ff3b33;color:#b6ff3b':'#27e1ff22;color:#27e1ff')+'">'+b.by+'</span></div>'}).join('');
+}
+function renderTx(){
+ $('txs').innerHTML=txs.map(function(t,i){return '<div class="row'+(i===0?' new':'')+'"><span class="h">'+t.a+'</span><span style="color:var(--mut)">&rarr;</span><span class="h">'+t.b+'</span><b style="color:var(--lime)">'+t.amt+' FZY</b></div>'}).join('')||'<div class="note">waiting for transfers...</div>';
+}
+function path(a,mn,mx,w,h){return a.map(function(v,i){return (i?'L':'M')+(30+i*(w-40)/(a.length-1)).toFixed(1)+' '+(h-20-(v-mn)/(mx-mn)*(h-40)).toFixed(1)}).join(' ')}
+function chart(){
+ var w=560,h=190,mn=1200,mx=3000,g='';
+ for(var i=0;i<5;i++){var y=20+i*(h-40)/4;g+='<line x1="30" x2="'+(w-10)+'" y1="'+y+'" y2="'+y+'" stroke="#ffffff14"/><text x="2" y="'+(y+3)+'">'+Math.round(mx-i*(mx-mn)/4)+'</text>'}
+ var pn=path(net,mn,mx,w,h),pm=path(mine,mn,mx,w,h);
+ $('chart').innerHTML='<defs><linearGradient id="gf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#27e1ff" stop-opacity=".45"/><stop offset="1" stop-color="#27e1ff" stop-opacity="0"/></linearGradient></defs>'+g+
+  '<path d="'+pn+' L'+(w-10)+' '+(h-20)+' L30 '+(h-20)+' Z" fill="url(#gf)"/><path d="'+pn+'" fill="none" stroke="#27e1ff" stroke-width="2.5" stroke-linejoin="round"/><path d="'+pm+'" fill="none" stroke="#ff3ea5" stroke-width="2.5" stroke-linejoin="round"/>';
+}
+var th=[];for(var t=0;t<6;t++)th.push({r:540+Math.random()*60});
+function renderThreads(){
+ $('threads').innerHTML=th.map(function(x,i){var p=Math.min(100,(x.r-400)/3);return '<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;font-size:13px"><span>thread '+(i+1)+'</span><b style="color:'+C[i%5]+'">'+Math.round(x.r)+' H/s</b></div><div class="bar"><div style="width:'+p+'%;background:'+C[i%5]+'"></div></div></div>'}).join('');
+}
+function tick(){
+ th.forEach(function(x){x.r=Math.max(480,Math.min(620,x.r+(Math.random()-.5)*14))});
+ var m=th.reduce(function(s,x){return s+x.r},0);
+ mine.push(m);mine.shift();
+ net.push(m*1.5+Math.random()*180+1300-Math.random()*100);net.shift();
+ var n=net[net.length-1];
+ $('hr').textContent=fmt(n);
+ $('height').textContent=fmt(height);
+ $('supply').textContent=fmt(supply);
+ $('diff').textContent=fmt(diff);
+ $('retarget').textContent='retarget in '+(10-height%10)+' blocks';
+ $('mem').innerHTML=mem+' <small>tx</small>';
+ $('bal').textContent=bal.toFixed(2);
+ $('halv').textContent=fmt(420000-height);
+ $('hbar').style.width=(height/420000*100).toFixed(2)+'%';
+ $('age').textContent='last block '+Math.round((Date.now()-lastT)/1000)+'s ago';
+ chart();renderThreads();
+}
+// fast demo: a block every ~6s
+for(var i=0;i<6;i++){addBlock()}
+setInterval(addBlock,6000);setInterval(tick,1000);tick();
+
+// bubbles
+var cv=$('bub'),cx=cv.getContext('2d'),bs=[];
+function rs(){cv.width=innerWidth;cv.height=innerHeight}rs();addEventListener('resize',rs);
+for(var i=0;i<45;i++)bs.push({x:Math.random()*innerWidth,y:Math.random()*innerHeight,r:3+Math.random()*14,s:.3+Math.random()*.9,c:C[i%5],p:Math.random()*6});
+function draw(){
+ cx.clearRect(0,0,cv.width,cv.height);
+ bs.forEach(function(b){
+  b.y-=b.s;b.p+=.02;b.x+=Math.sin(b.p)*.4;
+  if(b.y<-20){b.y=cv.height+20;b.x=Math.random()*cv.width}
+  cx.beginPath();cx.arc(b.x,b.y,b.r,0,7);cx.strokeStyle=b.c;cx.globalAlpha=.45;cx.lineWidth=1.5;cx.stroke();
+  cx.fillStyle=b.c;cx.globalAlpha=.08;cx.fill();
+  cx.beginPath();cx.arc(b.x-b.r*.3,b.y-b.r*.3,b.r*.2,0,7);cx.fillStyle='#fff';cx.globalAlpha=.5;cx.fill();
+ });
+ cx.globalAlpha=1;requestAnimationFrame(draw);
+}
+if(!matchMedia('(prefers-reduced-motion:reduce)').matches)draw();
+})();
+</script>
+</body>
+</html>

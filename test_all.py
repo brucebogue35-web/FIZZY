@@ -1,0 +1,245 @@
+"""Self-test. Run: python test_all.py   (needs the native build for the hash test and sync tests)"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+import fizzy_ed25519 as ed
+import fizzyhash as F
+
+ok = True
+
+
+def check(name, cond):
+    global ok
+    print("%-48s %s" % (name, "OK" if cond else "FAILED"))
+    ok &= bool(cond)
+
+
+# 1. Ed25519 RFC 8032 test vector 1 + tamper check
+sk = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+pk = ed.public_key(sk)
+sig = ed.sign(sk, b"")
+check("ed25519 RFC8032 public key", pk.hex() == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+check("ed25519 RFC8032 signature", sig.hex().startswith("e5564300c360ac729086e2cc806e828a"))
+check("ed25519 verify good / reject bad", ed.verify(pk, b"", sig) and not ed.verify(pk, b"x", sig))
+
+# 1b. encrypted wallet
+import fizzy_wallet as W0
+_t = tempfile.mkdtemp()
+_w = W0.new_wallet(os.path.join(_t, "e.json"), "pw123")
+check("encrypted wallet has no plain secret", "secret" not in json.load(open(os.path.join(_t, "e.json"))))
+_l = W0.load_wallet(os.path.join(_t, "e.json"), "pw123")
+check("encrypted wallet opens + signs",
+      ed.verify(bytes.fromhex(_l["pubkey"]), b"m", ed.sign(bytes.fromhex(_l["secret"]), b"m")))
+try:
+    W0.load_wallet(os.path.join(_t, "e.json"), "wrong")
+    check("wrong password rejected", False)
+except ValueError:
+    check("wrong password rejected", True)
+shutil.rmtree(_t, ignore_errors=True)
+
+# 1c. ChaCha20-Poly1305 against the official RFC 8439 test vectors
+import fizzy_crypto as C
+_pt = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+_k, _n, _aad = bytes(range(0x80, 0xa0)), bytes.fromhex("070000004041424344454647"), bytes.fromhex("50515253c0c1c2c3c4c5c6c7")
+_ct = C.aead_encrypt(_k, _n, _pt, _aad)
+check("chacha20-poly1305 RFC8439 2.8.2 ciphertext", _ct[:16].hex() == "d31a8d34648e60db7b86afbc53ef7ec2")
+check("chacha20-poly1305 RFC8439 2.8.2 tag", _ct[-16:].hex() == "1ae10b594f09e26a7e902ecbd0600691")
+check("poly1305 RFC8439 2.5.2", C.poly1305(bytes.fromhex(
+    "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b"), b"Cryptographic Forum Research Group").hex()
+    == "a8061dc1305136c6c22b8baf0c0127a9")
+_bad = bytearray(_ct); _bad[5] ^= 1
+try:
+    C.aead_decrypt(_k, _n, bytes(_bad), _aad); check("tampered ciphertext rejected", False)
+except ValueError:
+    check("tampered ciphertext rejected", True)
+
+# 1d. wallet v2: format, upgrades from plain and v1, backup, password change
+_t = tempfile.mkdtemp()
+_p = os.path.join(_t, "w.json")
+W0.new_wallet(_p, "longpassword1")
+_j = json.load(open(_p))
+check("new wallet uses v2 chacha20-poly1305", _j["enc"].get("v") == 2 and _j["enc"]["cipher"] == "chacha20-poly1305")
+_plain = os.path.join(_t, "plain.json")
+_pw = W0.new_wallet(_plain)
+_sec = json.load(open(_plain))["secret"]
+W0.set_password(_plain, "anotherpass1")
+_j = json.load(open(_plain))
+check("plain wallet encrypts, secret gone from file", "secret" not in _j and _sec not in open(_plain).read())
+check("encrypted wallet keeps same address", W0.load_wallet(_plain, "anotherpass1")["address"] == _pw["address"])
+# build an old v1-format wallet exactly as v11 wrote it, then upgrade it
+import hashlib as _hl, hmac as _hm
+_s1 = os.urandom(32); _salt, _non = os.urandom(16), os.urandom(16)
+_key = _hl.scrypt(b"oldpass", salt=_salt, n=2 ** 15, r=8, p=1, dklen=64, maxmem=2 ** 27)
+_c1 = bytes(a ^ b for a, b in zip(_s1, W0._v1_keystream(_key[:32], _non, 32)))
+_v1 = os.path.join(_t, "v1.json")
+json.dump({"pubkey": ed.public_key(_s1).hex(), "address": W0.addr_from_pub(ed.public_key(_s1)),
+           "enc": {"salt": _salt.hex(), "nonce": _non.hex(), "ct": _c1.hex(),
+                   "mac": _hm.new(_key[32:], _non + _c1, _hl.sha256).hexdigest()}}, open(_v1, "w"))
+check("old v1 wallet still opens", W0.load_wallet(_v1, "oldpass")["secret"] == _s1.hex())
+W0.set_password(_v1, "newpassword1", "oldpass")
+check("v1 wallet upgraded to v2", json.load(open(_v1))["enc"]["v"] == 2
+      and W0.load_wallet(_v1, "newpassword1")["secret"] == _s1.hex())
+_pl2 = os.path.join(_t, "plain2.json"); W0.new_wallet(_pl2)
+try:
+    W0.backup(_pl2, _t); check("backup refuses a plain wallet", False)
+except ValueError:
+    check("backup refuses a plain wallet", True)
+_b = W0.backup(_p, _t)
+check("encrypted backup opens with password", W0.load_wallet(_b, "longpassword1")["address"] == json.load(open(_p))["address"])
+shutil.rmtree(_t, ignore_errors=True)
+
+# 1e. signatures bound to FIZZY: a signature over the bare tx (no FIZZY domain tag) is invalid
+import fizzy_node as N
+_w = {"secret": os.urandom(32).hex()}
+_w["pubkey"] = ed.public_key(bytes.fromhex(_w["secret"])).hex(); _w["address"] = N.addr_from_pub(bytes.fromhex(_w["pubkey"]))
+import params as P0
+_tx = W0.make_tx(_w, _w["address"], 10 ** 8, P0.tx_fee(10 ** 8), 1)
+_raw = {k: v for k, v in _tx.items() if k != "sig"}
+_foreign = dict(_tx, sig=ed.sign(bytes.fromhex(_w["secret"]), N.canon(_raw)).hex())
+_bal = {_w["address"]: 10 ** 9}
+check("FIZZY-signed tx valid", N.check_transfer(dict(_tx), dict(_bal), {}) is None)
+check("tx signed without FIZZY domain rejected", N.check_transfer(_foreign, dict(_bal), {}) == "bad signature")
+check("fee is exactly 2%: 1 FZY pays 0.02 FZY", P0.tx_fee(10 ** 8) == 2000000 and P0.tx_fee(123456789) == 2469136)
+_low = W0.make_tx(_w, _w["address"], 10 ** 8, 10 ** 6, 1)          # 1% fee
+check("1% fee rejected", "fee must be exactly 2%" in N.check_transfer(_low, dict(_bal), {}))
+_high = W0.make_tx(_w, _w["address"], 10 ** 8, 3 * 10 ** 6, 1)      # 3% fee
+check("3% fee rejected", "fee must be exactly 2%" in N.check_transfer(_high, dict(_bal), {}))
+_dust = W0.make_tx(_w, _w["address"], 400000, P0.tx_fee(400000), 1)
+check("payment below 0.005 FZY rejected", "below minimum" in N.check_transfer(_dust, dict(_bal), {}))
+_min = W0.make_tx(_w, _w["address"], 500000, 10000, 1)
+check("0.005 FZY with 0.0001 fee accepted", N.check_transfer(_min, dict(_bal), {}) is None)
+
+# 1f. median-time-past: a block may not be dated at or before the median of the last 11 blocks
+import params as PP
+_c = N.Chain(None)
+check("median-time-past of genesis = genesis time", _c.median_time_past() == PP.GENESIS_TIME)
+_rl = N.RateLimiter(5)
+check("rate limiter blocks floods, allows localhost",
+      sum(_rl.ok("8.8.8.8") for _ in range(50)) <= 11 and all(_rl.ok("127.0.0.1") for _ in range(50)))
+
+# 2. C hash vs Python reference
+if not F.NATIVE:
+    sys.exit("native library missing - run build first")
+for i in range(3):
+    h = os.urandom(80)
+    check("hash vector %d: C == Python" % i, F.fizzy_hash(h) == F.hash_py(h))
+
+# 3. Two-node network: relay, transfer, fork/reorg
+DEV = W0.addr_from_pub(ed.public_key(b"\x07" * 32))
+env = dict(os.environ, FIZZY_GENESIS_DIFF="20", FIZZY_DEV_ADDRESS=DEV, FIZZY_DEV_FEE_BP="200")
+tmp = tempfile.mkdtemp()
+procs = []
+
+
+def start(port, peers=()):
+    d = os.path.join(tmp, str(port))
+    args = [sys.executable, "fizzy_node.py", "--datadir", d, "--port", str(port)]
+    if peers:
+        args += ["--peers"] + ["http://127.0.0.1:%d" % p for p in peers]
+    procs.append(subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+
+
+def get(port, path):
+    return json.loads(urllib.request.urlopen("http://127.0.0.1:%d%s" % (port, path), timeout=10).read())
+
+
+def post(port, path, obj):
+    req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), json.dumps(obj).encode(),
+                                 {"Content-Type": "application/json"})
+    try:
+        return json.loads(urllib.request.urlopen(req, timeout=20).read())
+    except urllib.error.HTTPError as e:
+        return json.loads(e.read())
+
+
+def mine(port, addr, n):
+    subprocess.run([sys.executable, "fizzy_miner.py", "--node", "http://127.0.0.1:%d" % port, "--address", addr, "--algo", "fizzy",
+                    "--threads", "1", "--blocks", str(n)], env=env, stdout=subprocess.DEVNULL, timeout=120)
+
+
+def wait(cond, secs=40):
+    t = time.time()
+    while time.time() - t < secs:
+        try:
+            if cond():
+                return True
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return False
+
+
+try:
+    import fizzy_wallet as W
+    w1 = W.new_wallet(os.path.join(tmp, "w1.json"))
+    w2 = W.new_wallet(os.path.join(tmp, "w2.json"))
+    start(8661, [8662]); start(8662, [8661]); start(8663)
+    time.sleep(2)
+    mine(8661, w1["address"], 3)
+    check("block relay: node B reaches height 3", wait(lambda: get(8662, "/info")["height"] == 3))
+    tx = W.make_tx(w1, w2["address"], 5 * 10 ** 8, 10 ** 7, 1)      # 5 FZY + 2% = 0.1 FZY fee
+    check("explorer page served", b"FIZZY Explorer" in urllib.request.urlopen("http://127.0.0.1:8661/", timeout=10).read())
+    check("tx accepted by node A",post(8661, "/tx", tx).get("ok"))
+    bad = dict(tx, amount=6 * 10 ** 8)
+    check("tampered tx rejected", not post(8661, "/tx", bad).get("ok"))
+    check("tx relayed to node B mempool", wait(lambda: len(get(8662, "/mempool")) == 1))
+    mine(8662, w1["address"], 1)
+    check("transfer confirmed on both nodes", wait(lambda: get(8661, "/balance/" + w2["address"])["balance"] == 5.0
+                                                   and get(8662, "/balance/" + w2["address"])["balance"] == 5.0))
+    # w1 mined 4 blocks (49 each after 2% dev share), sent 5 + 0.1 fee, and got the 0.1 fee back as miner of block 4
+    check("miner paid 98% of 4 blocks + 2% tx fee, 5 sent",
+          get(8661, "/balance/" + w1["address"])["balance_units"] == (4 * 49 - 5) * 10 ** 8)
+    check("receiver got exactly 5 FZY", get(8661, "/balance/" + w2["address"])["balance_units"] == 5 * 10 ** 8)
+    check("dev share 2% of 4 blocks = 4 FZY", abs(get(8661, "/balance/" + DEV)["balance"] - 4) < 1e-6)
+    check("node reports dev fee 2%", get(8661, "/info")["dev_fee"] == 2.0)
+    # a miner who strips the dev share out of the coinbase is rejected
+    wk = get(8661, "/work?address=%s&algo=fizzy" % w1["address"])
+    cb = dict(wk["txs"][0]); cb["amount"] += cb.pop("dev_amount"); cb.pop("dev_to")
+    import fizzy_node as N2
+    hdr = bytearray.fromhex(wk["header"]); hdr[36:68] = N2.merkle_of([cb] + wk["txs"][1:])
+    hit = F.scan(bytes(hdr), 0, 2 ** 22, bytes.fromhex(wk["target"]))
+    hdr[76:80] = hit[0].to_bytes(4, "little")
+    r = post(8661, "/submit", dict(height=wk["height"], header=bytes(hdr).hex(), txs=[cb] + wk["txs"][1:]))
+    check("block without dev share rejected", not r.get("ok") and "coinbase" in r.get("msg", ""))
+    # fork: node C mined its own 1-block chain alone, then meets the heavier chain
+    mine(8663, w2["address"], 1)
+    check("node C has its own fork", get(8663, "/info")["tip"] != get(8661, "/info")["tip"])
+    # offline signing: sign with no network, broadcast the file later
+    acct = get(8661, "/balance/" + w1["address"])
+    off = W.make_tx(w1, w2["address"], 10 ** 8, 2 * 10 ** 6, acct["pending_nonce"] + 1)
+    check("offline-signed tx accepted when broadcast", post(8661, "/tx", off).get("ok"))
+    big = urllib.request.Request("http://127.0.0.1:8661/tx", b"x" * (5 * 1024 * 1024), {"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(big, timeout=20); check("oversized request refused (413)", False)
+    except urllib.error.HTTPError as e:
+        check("oversized request refused (413)", e.code == 413)
+    except Exception:
+        check("oversized request refused (413)", True)      # server closed the connection early: also refused
+    post(8663, "/addpeer", {"peer": "http://127.0.0.1:8661"})
+    check("node C reorgs to heavier chain",
+          wait(lambda: get(8663, "/info")["tip"] == get(8661, "/info")["tip"] and get(8663, "/info")["height"] == 4))
+    # integrity check: a copy of the program with one changed file must fail
+    import fizzy_verify as V
+    if os.path.exists(V.MANIFEST):
+        check("integrity check passes on release files", V.check(quiet=True))
+        vt = tempfile.mkdtemp()
+        for f in V.program_files() + ["MANIFEST.sha256"]:
+            os.makedirs(os.path.dirname(os.path.join(vt, f)) or vt, exist_ok=True)
+            shutil.copy2(f, os.path.join(vt, f))
+        with open(os.path.join(vt, "params.py"), "a") as fh:
+            fh.write("\n# tampered\n")
+        r = subprocess.run([sys.executable, "fizzy_verify.py"], cwd=vt, capture_output=True, text=True)
+        check("integrity check catches a changed file", r.returncode != 0 and "CHANGED  params.py" in r.stdout)
+        shutil.rmtree(vt, ignore_errors=True)
+finally:
+    for p in procs:
+        p.kill()
+    shutil.rmtree(tmp, ignore_errors=True)
+print("ALL OK" if ok else "FAILED")
+sys.exit(0 if ok else 1)

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FIZZY Mining Dashboard</title>
+<meta name="claude:search" content="Local mining control page for the FIZZY (FZY) CPU coin with Start and Stop miner buttons, live hashrate chart, blocks and balance.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0b0618;--card:#171030;--ink:#f3ecff;--mut:#9c8cc8;--pink:#ff3ea5;--cyan:#27e1ff;--lime:#b6ff3b;--orange:#ff9f1c;--violet:#9b5cff}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 700px at 80% -10%,#3a1580 0%,transparent 60%),radial-gradient(900px 600px at -10% 110%,#0b4a73 0%,transparent 55%),var(--bg);color:var(--ink);font-family:system-ui,Segoe UI,Roboto,sans-serif;min-height:100vh;overflow-x:hidden}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="bub" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0"></canvas>
+<style>
+.wrap{position:relative;z-index:1;max-width:1180px;margin:0 auto;padding:22px 16px 40px}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:6px}
+.logo{width:54px;height:54px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#fff 0 8%,var(--cyan) 20%,var(--violet) 60%,var(--pink));box-shadow:0 0 30px #9b5cff99;display:grid;place-items:center;font-weight:900;font-size:15px;color:#190a3a;animation:bob 3s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-5px)}}
+h1{margin:0;font-size:32px;letter-spacing:2px;background:linear-gradient(90deg,var(--pink),var(--orange),var(--lime),var(--cyan));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--mut);font-size:13px}
+.pill{margin-left:auto;display:flex;gap:8px;align-items:center;font-size:12px}
+.pill b{padding:5px 10px;border-radius:99px;background:#27e1ff22;border:1px solid var(--cyan);color:var(--cyan)}
+.pill i{padding:5px 10px;border-radius:99px;font-style:normal;background:#ff3ea522;border:1px solid var(--pink);color:var(--pink)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--lime);margin-right:6px;animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:16px}
+.card{background:linear-gradient(160deg,#1c1340ee,#120b2bee);border:1px solid #ffffff14;border-radius:18px;padding:16px;position:relative;overflow:hidden}
+.card::before{content:"";position:absolute;left:0;top:0;right:0;height:3px;background:var(--c,var(--pink))}
+.lab{font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--mut)}
+.val{font-size:30px;font-weight:800;margin-top:6px;color:var(--c,var(--pink));text-shadow:0 0 18px color-mix(in srgb,var(--c,var(--pink)) 50%,transparent)}
+.val small{font-size:14px;color:var(--mut);font-weight:600}
+.note{font-size:12px;color:var(--mut);margin-top:4px}
+.wide{grid-column:span 2}.full{grid-column:1/-1}
+h2{margin:0 0 10px;font-size:14px;letter-spacing:1.5px;text-transform:uppercase;color:var(--ink)}
+svg text{fill:#9c8cc8;font-size:10px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:10px;font-size:13px;align-items:center}
+.row:nth-child(odd){background:#ffffff0a}
+.row.new{animation:in .8s}
+@keyframes in{from{background:#b6ff3b55;transform:translateX(-10px)}}
+.h{font-family:ui-monospace,Consolas,monospace;color:var(--cyan)}
+.tag{padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700}
+.bar{height:12px;border-radius:99px;background:#ffffff14;overflow:hidden;margin-top:8px}
+.bar>div{height:100%;border-radius:99px;background:linear-gradient(90deg,var(--pink),var(--orange),var(--lime));transition:width .6s}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--mut);margin-top:6px;flex-wrap:wrap}
+.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:var(--k)}
+@media(max-width:860px){.grid{grid-template-columns:repeat(2,1fr)}.wide{grid-column:span 2}}
+@media(max-width:480px){.grid{grid-template-columns:1fr}.wide{grid-column:auto}h1{font-size:26px}}
+</style><style>
+.btns{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+button{font:inherit;font-weight:800;letter-spacing:1px;border:0;border-radius:14px;padding:14px 28px;cursor:pointer;color:#12082b;transition:transform .1s,filter .2s}
+button:hover:not(:disabled){transform:translateY(-2px);filter:brightness(1.1)}
+button:disabled{opacity:.35;cursor:default}
+#go{background:linear-gradient(90deg,var(--lime),var(--cyan));box-shadow:0 0 24px #b6ff3b66}
+#stop{background:linear-gradient(90deg,var(--pink),var(--orange));box-shadow:0 0 24px #ff3ea566}
+input[type=range]{accent-color:var(--pink);width:160px}
+.log{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#cfc4f5;max-height:230px;overflow:auto;white-space:pre-wrap;line-height:1.5}
+.log .ok{color:var(--lime)}.log .bad{color:var(--pink)}
+.st{font-weight:800;padding:4px 12px;border-radius:99px;font-size:12px;letter-spacing:1px}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all}
+</style>
+<div class="wrap">
+<header><div class="logo">FZY</div><div><h1>FIZZY MINING</h1><div class="sub">real node + real miner &middot; this computer only</div></div>
+<div class="pill"><i id="nodest">node: ...</i><b id="mst">IDLE</b></div></header>
+<div class="grid">
+ <div class="card full" style="--c:var(--lime)"><div class="btns">
+  <button id="go">&#9654; START MINER</button><button id="stop" disabled>&#9632; STOP MINER</button>
+  <label class="sub">Algorithm: <select id="algo" style="background:#0d1220;color:inherit;border:1px solid #333;border-radius:6px;padding:3px"><option value="rx">RandomX (rx/0)</option><option value="fizzy">FIZZYHASH</option></select></label> <label class="sub">Threads: <b id="thv" style="color:var(--ink)">Auto (fastest)</b> <input id="th" type="range" min="0" value="0"></label>
+  <span class="sub" id="phase"></span></div>
+  <div class="note" style="margin-top:10px">Mining to: <span class="mono" id="addr">-</span></div></div>
+ <div class="card" style="--c:var(--cyan)"><div class="lab">Your hashrate</div><div class="val"><span id="hr">0</span> <small>H/s</small></div><div class="note" id="per"></div></div>
+ <div class="card" style="--c:var(--lime)"><div class="lab">Your balance</div><div class="val"><span id="bal">0</span> <small>FZY</small></div><div class="note" id="found">0 blocks found</div></div>
+ <div class="card" style="--c:var(--pink)"><div class="lab">Chain height</div><div class="val" id="height">-</div><div class="note" id="age"></div></div>
+ <div class="card" style="--c:var(--orange)"><div class="lab">Difficulty</div><div class="val" id="diff">-</div><div class="note" id="eta"></div></div>
+ <div class="card wide" style="--c:var(--violet)"><h2>Hashrate</h2><svg id="chart" viewBox="0 0 560 170" width="100%" height="170" role="img" aria-label="Hashrate chart"></svg></div>
+ <div class="card wide" style="--c:var(--cyan)"><h2>Latest blocks</h2><div id="blocks"></div></div>
+ <div class="card" style="--c:var(--pink)"><div class="lab">Mempool</div><div class="val" id="mem">-</div></div>
+ <div class="card" style="--c:var(--lime)"><div class="lab">Peers</div><div class="val" id="peers">-</div></div>
+ <div class="card" style="--c:var(--orange)"><div class="lab">Uptime</div><div class="val" id="up">0:00</div></div>
+ <div class="card" style="--c:var(--cyan)"><div class="lab">Rejected</div><div class="val" id="rej">0</div></div>
+ <div class="card full" style="--c:var(--violet)"><h2>Miner log</h2><div class="log" id="log"></div></div>
+</div></div>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)},C=['#ff3ea5','#27e1ff','#b6ff3b','#ff9f1c','#9b5cff'];
+function fmt(n){return Math.round(n).toLocaleString('en-US')}
+function esc(s){return String(s).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
+var inited=false,busy=false;
+function post(p,b){return fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})})}
+function thl(v){return +v?v:'Auto (fastest)'}
+$('th').oninput=function(){$('thv').textContent=thl(this.value)};
+$('go').onclick=function(){this.disabled=true;$('phase').textContent='starting...';post('/api/start',{threads:+$('th').value,algo:$('algo').value})};
+$('stop').onclick=function(){this.disabled=true;post('/api/stop')};
+function chart(a){
+ var w=560,h=170,mx=Math.max.apply(null,a.concat([100]))*1.2,g='';
+ for(var i=0;i<4;i++){var y=15+i*(h-35)/3;g+='<line x1="40" x2="550" y1="'+y+'" y2="'+y+'" stroke="#ffffff14"/><text x="2" y="'+(y+3)+'">'+Math.round(mx-i*mx/3)+'</text>'}
+ if(a.length<2){$('chart').innerHTML=g+'<text x="230" y="90">no data yet</text>';return}
+ var p=a.map(function(v,i){return (i?'L':'M')+(40+i*510/(a.length-1)).toFixed(1)+' '+(h-20-v/mx*(h-35)).toFixed(1)}).join(' ');
+ $('chart').innerHTML='<defs><linearGradient id="gf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#27e1ff" stop-opacity=".45"/><stop offset="1" stop-color="#27e1ff" stop-opacity="0"/></linearGradient></defs>'+g+'<path d="'+p+' L550 '+(h-20)+' L40 '+(h-20)+' Z" fill="url(#gf)"/><path d="'+p+'" fill="none" stroke="#27e1ff" stroke-width="2.5" stroke-linejoin="round"/>';
+}
+function upd(s){
+ if(!inited){$('th').max=s.cpus;$('th').value=s.mining?s.threads:0;$('thv').textContent=thl($('th').value);inited=true}
+ $('nodest').textContent=s.node?'node online':'node offline';
+ var m=s.mining;$('mst').textContent=m?'MINING':'IDLE';
+ $('mst').style.cssText=m?'':'background:#ff3ea522;border-color:#ff3ea5;color:#ff3ea5';
+ $('go').disabled=m||s.phase==='starting'||s.phase==='measuring'||s.phase==='starting node';
+ $('stop').disabled=!m;$('th').disabled=m;$('algo').disabled=m;if(m)$('algo').value=s.algo;
+ $('phase').textContent=({idle:'',mining:'',preparing:'getting ready (RandomX takes up to a minute)...',tuning:'finding the fastest setting for your CPU, once only...'})[s.phase];if($('phase').textContent==='undefined')$('phase').textContent=s.phase+'...';
+ $('addr').textContent=s.address||'(created on first start)';
+ $('hr').textContent=fmt(s.hps);$('per').textContent=m&&s.threads&&s.hps?s.threads+' threads, '+fmt(s.hps/s.threads)+' H/s each'+(s.speedmode&&s.algo==='rx'?' \u00b7 '+s.speedmode:''):'';
+ $('bal').textContent=s.balance!=null?(+s.balance).toFixed(2):'-';
+ $('found').textContent=s.found+' blocks found this session';
+ $('rej').textContent=s.rejected;
+ $('height').textContent=s.height!=null?fmt(s.height):'-';
+ $('diff').textContent=s.diff!=null?fmt(s.diff):'-';
+ if(s.hps>0&&s.diff){var sec=s.diff/s.hps;$('eta').textContent='~'+(sec<90?Math.round(sec)+'s':(sec/60).toFixed(1)+' min')+' per block at your speed'}else $('eta').textContent='';
+ $('mem').textContent=s.mempool!=null?s.mempool+' tx':'-';$('peers').textContent=s.peers!=null?s.peers:'-';
+ var u=s.uptime;$('up').textContent=Math.floor(u/60)+':'+('0'+u%60).slice(-2);
+ chart(s.hist||[]);
+ var now=Date.now()/1000;
+ if(s.blocks&&s.blocks.length){$('age').textContent='last block '+Math.max(0,Math.round(now-s.blocks[0].t))+'s ago';
+  $('blocks').innerHTML=s.blocks.map(function(b){return '<div class="row"><span style="color:var(--pink);font-weight:700">#'+b.h+'</span><span class="h">'+esc(b.hash.slice(0,14))+'...</span><span>'+b.tx+' tx</span><span class="tag" style="background:'+(b.mine?'#b6ff3b33;color:#b6ff3b':'#27e1ff22;color:#27e1ff')+'">'+(b.mine?'you':'other')+'</span></div>'}).join('')}
+ else $('blocks').innerHTML='<div class="note">no blocks mined yet</div>';
+ var L=$('log'),bot=L.scrollTop+L.clientHeight>=L.scrollHeight-8;
+ L.innerHTML=(s.log||[]).map(function(l){return '<div class="'+(/ACCEPTED/.test(l)?'ok':/rejected|failed|error|problem/.test(l)?'bad':'')+'">'+esc(l)+'</div>'}).join('');
+ if(bot)L.scrollTop=L.scrollHeight;
+}
+function poll(){if(busy)return;busy=true;fetch('/api/status').then(function(r){return r.json()}).then(upd).catch(function(){$('nodest').textContent='dashboard offline'}).then(function(){busy=false})}
+setInterval(poll,1000);poll();
+var cv=$('bub'),cx=cv.getContext('2d'),bs=[];
+function rs(){cv.width=innerWidth;cv.height=innerHeight}rs();addEventListener('resize',rs);
+for(var i=0;i<40;i++)bs.push({x:Math.random()*innerWidth,y:Math.random()*innerHeight,r:3+Math.random()*14,s:.3+Math.random()*.9,c:C[i%5],p:Math.random()*6});
+function draw(){cx.clearRect(0,0,cv.width,cv.height);bs.forEach(function(b){b.y-=b.s;b.p+=.02;b.x+=Math.sin(b.p)*.4;if(b.y<-20){b.y=cv.height+20;b.x=Math.random()*cv.width}
+ cx.beginPath();cx.arc(b.x,b.y,b.r,0,7);cx.strokeStyle=b.c;cx.globalAlpha=.45;cx.lineWidth=1.5;cx.stroke();cx.fillStyle=b.c;cx.globalAlpha=.08;cx.fill();
+ cx.beginPath();cx.arc(b.x-b.r*.3,b.y-b.r*.3,b.r*.2,0,7);cx.fillStyle='#fff';cx.globalAlpha=.5;cx.fill()});cx.globalAlpha=1;requestAnimationFrame(draw)}
+if(!matchMedia('(prefers-reduced-motion:reduce)').matches)draw();
+})();
+</script>
+</body></html>
