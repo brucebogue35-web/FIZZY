@@ -83,10 +83,26 @@ def signer():
     return s["address"]
 
 
-def sign(wallet="wallet.json"):
+def find_wallet():
+    """wallet.json next to this script, else --wallet PATH, else ask for it."""
+    if "--wallet" in sys.argv:
+        return sys.argv[sys.argv.index("--wallet") + 1].strip('"')
+    p = os.path.join(HERE, "wallet.json")
+    if os.path.exists(p):
+        return p
+    print("No wallet.json in this folder.")
+    print("Drag your DEV wallet.json (the one in your live FIZZY folder) into this window, then press Enter:")
+    return input("> ").strip().strip('"')
+
+
+def sign():
     import fizzy_ed25519 as ed
     import fizzy_wallet as W
-    w = W.load_wallet(os.path.join(HERE, wallet))
+    path = find_wallet()
+    if not os.path.isfile(path):
+        print("Wallet not found:", path)
+        sys.exit(1)
+    w = W.load_wallet(path)
     msg = b"FIZZY release manifest v1\0" + open(MANIFEST, "rb").read()
     sig = ed.sign(bytes.fromhex(w["secret"]), msg)
     json.dump({"address": w["address"], "pubkey": w["pubkey"], "sig": sig.hex()}, open(SIGFILE, "w"), indent=1)

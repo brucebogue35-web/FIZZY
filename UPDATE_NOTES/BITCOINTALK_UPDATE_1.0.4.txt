@@ -1,0 +1,27 @@
+[b][size=14pt]FIZZY (FZY) 1.0.4 released - live connected nodes[/size][/b]
+
+[b]What's new[/b]
+[list]
+[li]New [b]Connected nodes[/b] panel in FIZZY HQ and the mining dashboard. Every connected node gets its own cell.[/li]
+[li]The panel updates [b]every 3 seconds[/b]. Each cell shows: connected / not reachable, address, direction (OUT / IN / BOTH), block height (with a tick when in sync), version, ping and last seen.[/li]
+[li]Your own node is shown first, with its height and how many nodes are connected.[/li]
+[li]Nodes behind a home router now show up on the seed node and on other nodes too. Every node says hello to its peers every 3 seconds.[/li]
+[li]A node that goes offline shows within seconds.[/li]
+[li]Faster catch-up syncing, using the live 3-second peer data.[/li]
+[li]Stricter checks on peer addresses.[/li]
+[/list]
+
+[b]Compatibility[/b]
+Works with 1.0.0 to 1.0.3 nodes. Consensus, genesis and the fixed 2% dev fee / 2% transaction fee are [b]unchanged[/b]. No new chain, and your coins and wallet are safe.
+Please update so your node shows on everyone's panel. Nodes behind a router only appear once they run 1.0.4.
+
+[b]Download[/b]
+GitHub: https://github.com/brucebogue35-web/FIZZY/releases
+Signed by FZYe3881b72f7d8de5023518f16eb5d0f1ac69aeaeb. Run VERIFY.bat to check the files.
+[b]New release signing key:[/b] from 1.0.4, releases are signed by FZYe3881b72f7d8de5023518f16eb5d0f1ac69aeaeb instead of FZY6057dc595a7f6084976269c7b8cc3a5349859de7. The 2% dev fee address is part of the chain rules and does not change.
+
+[b]How to upgrade[/b]
+Close FIZZY, unzip over your folder (keep wallet.json and the fizzy_data folder), then run START FIZZY.bat.
+
+[b]Help the network[/b]
+Forward port 8645 on your router and run FIREWALL.bat so other nodes can connect to you.

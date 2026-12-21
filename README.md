@@ -24,7 +24,7 @@ A CPU-only proof-of-work cryptocurrency with two independent mining algorithms: 
 ## Quick start (Windows 10/11)
 
 1. Install Python 3.12 from python.org (tick *Add python.exe to PATH*).
-2. Download `FIZZY-1.0.3-mainnet.zip` from Releases and check its SHA-256: `see FIZZY-1.0.3-mainnet.zip.sha256.txt next to the download`
+2. Download `FIZZY-1.0.4-mainnet.zip` from Releases and check its SHA-256: `see FIZZY-1.0.4-mainnet.zip.sha256.txt next to the download`
 3. Unzip, run `SETUP.bat` once.
 4. Run `START FIZZY.bat`. It makes a password-protected wallet and opens the FIZZY HQ dashboard.
 5. Press **Start mining**.
@@ -32,7 +32,7 @@ A CPU-only proof-of-work cryptocurrency with two independent mining algorithms: 
 ## Verify your download
 
 `VERIFY.bat` checks every program file against `MANIFEST.sha256` and shows who signed it.
-Genuine releases are signed by `FZY6057dc595a7f6084976269c7b8cc3a5349859de7`.
+Genuine releases from 1.0.4 on are signed by `FZYe3881b72f7d8de5023518f16eb5d0f1ac69aeaeb` (1.0.0 to 1.0.3 were signed by `FZY6057dc595a7f6084976269c7b8cc3a5349859de7`).
 
 ## Run a public node
 

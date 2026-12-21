@@ -68,6 +68,16 @@ tr.mine td{color:var(--lime)}
 .scroll{max-height:260px;overflow:auto}
 .msg{font-size:12px;margin-top:6px;min-height:16px}
 .empty{color:var(--dim);font-size:13px;padding:10px 0}
+.nodes{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin-top:4px}
+.ncell{background:rgba(0,0,0,.28);border:1px solid var(--line);border-left:4px solid var(--good);border-radius:12px;padding:10px 12px;min-width:0}
+.ncell.lost{border-left-color:var(--bad);opacity:.7}.ncell.me{border-left-color:var(--soda);background:rgba(76,195,255,.08)}
+.ncell .nt{display:flex;align-items:center;gap:6px;font-weight:700;font-size:13px}
+.ncell .na{font-family:Consolas,"Cascadia Mono",monospace;font-size:12px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:4px 0 6px}
+.ncell dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0;font-size:12px}
+.ncell dt{color:var(--dim)}.ncell dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ndot{width:9px;height:9px;border-radius:50%;background:var(--good);box-shadow:0 0 8px var(--good);flex:none}
+.lost .ndot{background:var(--bad);box-shadow:none}.me .ndot{background:var(--soda);box-shadow:0 0 8px var(--soda)}
+.ncell .tag{margin-left:auto}
 </style>
 </head>
 <body>
@@ -153,11 +163,14 @@ tr.mine td{color:var(--lime)}
       <div class="kpi"><label>Diff FIZZYHASH</label><div class="v" style="font-size:18px" id="nDfz">–</div></div>
     </div>
     <label style="display:block;margin-top:10px">Halving progress</label><div class="bar"><i id="bHalv"></i></div>
-    <h2 style="margin-top:14px">Peers <span id="peerCount" class="mono"></span></h2>
-    <div id="peers" class="mono" style="font-size:12px;color:var(--dim)"></div>
-    <div class="row" style="margin-top:8px"><input id="peerIn" placeholder="http://192.168.1.20:8645" style="flex:1"><button class="btn ghost" id="bPeer">Add peer</button></div>
     <h2 style="margin-top:14px">Mempool <span id="mpCount" class="mono"></span></h2>
     <div class="scroll" style="max-height:120px"><table><tbody id="mempool"></tbody></table></div>
+  </div>
+
+  <!-- connected nodes: one cell per node, live every 3 seconds -->
+  <div class="card s12"><h2>Connected nodes <span id="peerCount" class="mono"></span> <span class="mono" style="color:var(--dim)" id="peerUpd"></span></h2>
+    <div class="nodes" id="peers"><div class="empty">Loading…</div></div>
+    <div class="row" style="margin-top:10px"><input id="peerIn" placeholder="http://192.168.1.20:8645" style="flex:1;max-width:420px"><button class="btn ghost" id="bPeer">Add peer</button></div>
   </div>
 
   <!-- explorer, earnings, security, log -->
@@ -266,8 +279,6 @@ function render(d){
     $("nSupply").textContent=big(ch.supply);$("nHalv").textContent=fmt(ch.next_halving)+" blk";
     $("bHalv").style.width=(100*(1-ch.next_halving/d.params.halving))+"%";
     $("nDrx").textContent=big(info.diffs.rx);$("nDfz").textContent=big(info.diffs.fizzy);
-    $("peerCount").textContent=info.peers.length;
-    $("peers").innerHTML=info.peers.length?info.peers.map(esc).join("<br>"):"No peers - this node is on its own.";
     $("mpCount").textContent=ch.mempool.length;
     $("mempool").innerHTML=ch.mempool.map(t=>`<tr><td class="mono">${esc(t.from.slice(0,12))}… → ${esc(t.to.slice(0,12))}…</td><td style="text-align:right">${fmt(t.amount/1e8,4)}</td></tr>`).join("")||`<tr><td class="empty">Empty</td></tr>`;
     $("mytx").innerHTML=ch.mytx.map(t=>`<tr><td>${t.h}</td><td>${t.kind=="coinbase"?"mined":t.kind=="devfee"?"dev fee":t.amount<0?"sent":"received"}</td><td class="${t.amount<0?"no":"ok"}">${t.amount>0?"+":""}${fmt(t.amount,4)}</td><td class="mono">${t.kind=="coinbase"?"block reward":t.kind=="devfee"?"developer share":esc((t.other||"").slice(0,16))+"…"}</td></tr>`).join("")||`<tr><td colspan="4" class="empty">Nothing yet</td></tr>`;
@@ -320,13 +331,38 @@ $("bSend").onclick=async()=>{
   const r=await api("/api/send",{to,amount:amt,password:$("sPw").value});$("sPw").value="";$("bSend").disabled=false;
   $("sMsg").innerHTML=r.ok?`<span class="ok">Sent. txid ${esc(r.msg).slice(0,20)}… confirms in the next block.</span>`:`<span class="no">Not sent: ${esc(r.msg)}</span>`;
 };
-$("bPeer").onclick=async()=>{const r=await api("/api/addpeer",{peer:$("peerIn").value.trim()});$("peerIn").value=r.ok?"":$("peerIn").value;tick()};
+$("bPeer").onclick=async()=>{const r=await api("/api/addpeer",{peer:$("peerIn").value.trim()});$("peerIn").value=r.ok?"":$("peerIn").value;tick();pollPeers()};
 $("bQ").onclick=async()=>{const r=await fetch("/api/search?q="+encodeURIComponent($("q").value)).then(r=>r.json());
   $("qOut").textContent=r.kind=="none"?"Nothing found.":JSON.stringify(r.data,null,1)};
 $("q").onkeydown=e=>{if(e.key=="Enter")$("bQ").click()};
 $("eH").oninput=calc;$("eA").onchange=calc;
 setInterval(()=>$("clock").textContent=new Date().toLocaleString(),1000);
-tick();setInterval(tick,2000);addEventListener("resize",()=>D&&render(D));
+tick();setInterval(tick,2000);
+// ---- connected nodes, refreshed every 3 seconds
+let peerBusy=false;
+function ago(s){return s==null?"–":s<1?"just now":s<60?s.toFixed(0)+"s ago":dur(s)+" ago"}
+function hdiff(h,me){if(h<0)return "–";const d=h-me;return fmt(h)+(d==0?" ✓":d>0?" (+"+d+")":" ("+d+")")}
+function nodeCell(e,me){
+  const cls=e.connected?"":"lost",dir={out:"OUT",in:"IN",both:"BOTH"}[e.dir]||e.dir;
+  return `<div class="ncell ${cls}"><div class="nt"><span class="ndot"></span>${e.connected?"Connected":"Not reachable"}${e.seed?' <span class="tag fz">seed</span>':''}<span class="tag" title="OUT = we connect to it, IN = it connects to us">${dir}</span></div>
+  <div class="na" title="${esc(e.addr)}">${esc(e.addr)}</div>
+  <dl><dt>Height</dt><dd>${hdiff(e.height,me)}</dd><dt>Version</dt><dd>${esc(e.version||"–")}</dd>
+  <dt>Ping</dt><dd>${e.ping_ms!=null?e.ping_ms+" ms":"–"}</dd><dt>Last seen</dt><dd>${ago(e.seen)}</dd></dl></div>`}
+async function pollPeers(){
+  if(peerBusy)return;peerBusy=true;
+  try{
+    const n=await fetch("/api/peers").then(r=>r.json());
+    if(n.error){$("peers").innerHTML=`<div class="empty">${esc(n.error)}</div>`;$("peerCount").textContent="";return}
+    const me=`<div class="ncell me"><div class="nt"><span class="ndot"></span>This node (you)<span class="tag">${n.public?"accepts peers":"local only"}</span></div>
+      <div class="na">port ${n.port} · id ${esc(n.node_id.slice(0,8))}</div>
+      <dl><dt>Height</dt><dd>${fmt(n.height)}</dd><dt>Version</dt><dd>${esc(n.version)}</dd><dt>Connected</dt><dd>${n.connected} node${n.connected==1?"":"s"}</dd><dt>Refresh</dt><dd>every ${n.refresh}s</dd></dl></div>`;
+    $("peers").innerHTML=me+(n.peers.length?n.peers.map(e=>nodeCell(e,n.height)).join(""):`<div class="empty">No other nodes yet - this node is on its own.</div>`);
+    $("peerCount").textContent=n.connected+" connected";
+    $("peerUpd").textContent="· updated "+new Date().toLocaleTimeString();
+  }catch(e){$("peers").innerHTML=`<div class="empty">HQ offline</div>`}
+  finally{peerBusy=false}
+}
+pollPeers();setInterval(pollPeers,3000);addEventListener("resize",()=>D&&render(D));
 
 /* ---------- fizz bubbles ---------- */
 (()=>{const c=$("bubbles"),x=c.getContext("2d");let B=[];

@@ -205,6 +205,8 @@ class H(BaseHTTPRequestHandler):
         path, _, qs = self.path.partition("?")
         if path == "/api/full":
             return self.send(full())
+        if path == "/api/peers":
+            return self.send(MD.netpeers())
         if path == "/api/search":
             from urllib.parse import parse_qs
             return self.send(search(parse_qs(qs).get("q", [""])[0]))

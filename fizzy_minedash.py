@@ -36,6 +36,14 @@ def get(path, timeout=3):
         return json.loads(r.read())
 
 
+def netpeers():
+    """Live list of connected nodes from our node (refreshed by the node every 3 seconds)."""
+    try:
+        return get("/netpeers", timeout=2)
+    except Exception as e:
+        return {"error": "node not running" if "refused" in str(e).lower() else str(e)[:120], "peers": []}
+
+
 def node_up():
     try:
         get("/info", 1.5)
@@ -200,6 +208,8 @@ class H(BaseHTTPRequestHandler):
             return self.send({"error": "forbidden"}, 403)
         if self.path == "/api/status":
             return self.send(status())
+        if self.path == "/api/peers":
+            return self.send(netpeers())
         if self.path in ("/", "/index.html"):
             return self.send(open(os.path.join(HERE, "fizzy_minedash.html"), "rb").read(), 200, "text/html; charset=utf-8")
         self.send({"error": "unknown"}, 404)

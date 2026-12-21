@@ -1,0 +1,9 @@
+FIZZY 1.0.4 is held, ready for when you want to update. Nothing has been posted yet.
+
+When you are ready:
+1. Unzip this into your FIZZY folder (keep wallet.json and fizzy_data).
+2. Run SIGN.bat. This re-signs the changed files with your dev key, so VERIFY.bat passes again.
+3. Ask Claude to "release FIZZY 1.0.4". Claude will push it to GitHub with GITHUB_RELEASE_1.0.4.md
+   and post BITCOINTALK_UPDATE_1.0.4.txt as a reply on the ANN thread (topic 5603491).
+
+Changed files: fizzy_node.py, fizzy_hq.py, fizzy_hq.html, fizzy_minedash.py, fizzy_minedash.html, README.md
