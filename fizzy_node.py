@@ -7,7 +7,11 @@ v14.1 (network): nodes find each other. Handshake (/hello) with call-back check,
 same-genesis + self-connection checks, parallel peer probing, dead peers dropped, always listens for peers.
 v15 (live peers): every node checks its peers every 3 seconds and says hello to them, so each node knows
 who is connected right now in both directions (nodes behind a router included). /netpeers (local only)
-gives the dashboards one entry per connected node: address, direction, height, version, ping, last seen."""
+gives the dashboards one entry per connected node: address, direction, height, version, ping, last seen.
+v2.1 (fast sync): blocks come 500 at a time, the next batch downloads while this one is checked, proof-of-work
+is checked on several CPU threads at once, each batch is written to disk in one go, and the fork point of a
+reorg is found with one request (/hashes) instead of one request per block. Works with older nodes too.
+/syncstatus (local only) tells the dashboards how far a sync has got. Consensus rules are unchanged."""
 import argparse
 import hashlib
 import json
@@ -16,6 +20,7 @@ import random
 import struct
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -23,6 +28,7 @@ import fizzy_ed25519 as ed
 import params as P
 from fizzyhash import fizzy_hash
 import fizzyrx
+from fizzy_version import VERSION as APP_VERSION
 
 ALGO_NAMES = {1: "fizzy", 2: "rx"}
 ALGO_IDS = {"fizzy": 1, "rx": 2, "fizzyhash": 1, "randomx": 2, "rx/0": 2}
@@ -31,6 +37,29 @@ ALGO_IDS = {"fizzy": 1, "rx": 2, "fizzyhash": 1, "randomx": 2, "rx/0": 2}
 def pow_hash(version, hdr):
     """Proof-of-work hash: version 1 = FIZZYHASH, version 2 = RandomX (rx/0)."""
     return fizzyrx.light_hash(hdr) if version == 2 else fizzy_hash(hdr)
+
+
+SYNC_BATCH = 500                                  # blocks per download (older nodes send at most 100: also fine)
+VERIFY_THREADS = max(2, min(12, (os.cpu_count() or 4) - 2))   # all CPU threads minus 2, up to 12
+_POOL = ThreadPoolExecutor(max_workers=VERIFY_THREADS, thread_name_prefix="verify")
+
+
+def _hash_of_block(b):
+    try:
+        hdr = bytes.fromhex(b["header"])
+        if len(hdr) != 80:
+            return None
+        return pow_hash(struct.unpack_from("<I", hdr)[0], hdr)
+    except Exception:
+        return None
+
+
+def hash_blocks(blocks):
+    """Proof-of-work hashes of many blocks at once on several CPU threads (the native hash code releases
+    Python's lock, so this is truly parallel). Every hash is computed here, never taken from the peer."""
+    if len(blocks) < 2:
+        return [_hash_of_block(b) for b in blocks]
+    return list(_POOL.map(_hash_of_block, blocks))
 
 
 # ---------- primitives ----------
@@ -155,12 +184,42 @@ class Chain:
         if self.path:
             os.makedirs(datadir, exist_ok=True)
             if os.path.exists(self.path):
-                with open(self.path) as f:
-                    for line in f:
-                        if line.strip():
-                            ok, err = self._add(json.loads(line), time.time() + 10 ** 9, persist=False, trusted=True)
-                            if not ok:
-                                raise SystemExit("corrupt chain file: " + err)
+                self._load_file()
+
+    def _load_file(self):
+        """Load the saved chain. v2.1: a duplicated line (same block written twice) is skipped, and any other bad
+        line stops the load there: the good blocks are kept, the damaged file is backed up and rewritten clean,
+        and the node starts (it gets any missing blocks from its peers) instead of refusing to run."""
+        bad, lines = "", 0
+        with open(self.path) as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                lines += 1
+                try:
+                    blk = json.loads(line)
+                except ValueError:
+                    bad = "unreadable line %d" % lines
+                    break
+                h = blk.get("height") if isinstance(blk, dict) else None
+                if isinstance(h, int) and 0 < h <= self.height() and self.blocks[h]["hash"] == blk.get("hash"):
+                    bad = bad or "duplicate"                # same block written twice: skip it
+                    continue
+                ok, err = self._add(blk, time.time() + 10 ** 9, persist=False, trusted=True)
+                if not ok:
+                    bad = "line %d: %s" % (lines, err)
+                    break
+        if bad:
+            backup = self.path + ".damaged-%d" % int(time.time())
+            try:
+                os.replace(self.path, backup)
+            except OSError:
+                backup = "(could not back up)"
+            with open(self.path, "w") as f:
+                for b in self.blocks[1:]:
+                    f.write(json.dumps(b) + "\n")
+            print("Chain file repaired (%s): kept %d good blocks, old file saved as %s" % (bad, self.height(), backup),
+                  flush=True)
 
     def _reset(self):
         g = make_genesis()
@@ -238,7 +297,7 @@ class Chain:
             return dict(height=h, header=hdr.hex(), target=target_of(diff).to_bytes(32, "big").hex(),
                         diff=diff, algo=ALGO_NAMES[algo], txs=txs)
 
-    def _validate(self, blk, now, trusted=False):
+    def _validate(self, blk, now, trusted=False, prehash=None):
         h = len(self.blocks)
         try:
             hdr = bytes.fromhex(blk["header"])
@@ -260,7 +319,12 @@ class Chain:
                 return False, "bad tx count", None
             if merkle_of(txs) != H["merkle"]:
                 return False, "bad merkle", None
-            hh = bytes.fromhex(blk["hash"]) if trusted else pow_hash(H["version"], hdr)
+            if trusted:
+                hh = bytes.fromhex(blk["hash"])
+            elif prehash is not None:          # computed by hash_blocks() on this computer from this header
+                hh = prehash
+            else:
+                hh = pow_hash(H["version"], hdr)
             if len(hh) != 32 or int.from_bytes(hh, "big") > target_of(H["diff"]):
                 return False, "insufficient work", None
             bal, nonce, fees = dict(self.bal), dict(self.nonce), 0
@@ -280,9 +344,9 @@ class Chain:
         except Exception as e:
             return False, "malformed: %s" % e, None
 
-    def _add(self, blk, now, persist=True, trusted=False):
+    def _add(self, blk, now, persist=True, trusted=False, prehash=None, out=None):
         with self.lock:
-            ok, err, st = self._validate(blk, now, trusted)
+            ok, err, st = self._validate(blk, now, trusted, prehash)
             if not ok:
                 return False, err
             clean = dict(height=blk["height"], header=blk["header"], hash=blk["hash"], txs=blk["txs"])
@@ -290,7 +354,9 @@ class Chain:
             self.work += st[2]
             self.blocks.append(clean)
             self.algo_heights[st[3]].append(len(self.blocks) - 1)
-            if persist and self.path:
+            if out is not None:
+                out.append(json.dumps(clean) + "\n")
+            elif persist and self.path:
                 with open(self.path, "a") as f:
                     f.write(json.dumps(clean) + "\n")
             return True, clean["hash"]
@@ -301,6 +367,30 @@ class Chain:
             if r[0]:
                 self._purge_mempool()
             return r
+
+    def submit_batch(self, blks, hashes=None):
+        """Add many blocks in order (sync). Proof-of-work hashes come from hash_blocks(); one disk write and one
+        mempool clean-up per batch. Returns how many were added and the first error (or "")."""
+        if hashes is None:
+            hashes = hash_blocks(blks)
+        added, err, lines = 0, "", []
+        with self.lock:
+            now = time.time()
+            for b, hh in zip(blks, hashes):
+                if hh is None:
+                    err = "malformed block"
+                    break
+                ok, msg = self._add(b, now, prehash=hh, out=lines)
+                if not ok:
+                    err = msg
+                    break
+                added += 1
+            if lines and self.path:
+                with open(self.path, "a") as f:
+                    f.write("".join(lines))
+            if added:
+                self._purge_mempool()
+        return added, err
 
     def replace(self, new):
         with self.lock:
@@ -328,14 +418,27 @@ def http_json(url, data=None, timeout=10):
         return json.loads(r.read())
 
 
-def fetch_blocks(peer, start):
-    return http_json("%s/blocks?from=%d&count=100" % (peer, start))
+SYNC = dict(active=False, peer="", start=0, target=0, height=0, since=0.0, blocks=0, rate=0.0, last="", last_done=0.0)
+
+
+def fetch_blocks(peer, start, count=SYNC_BATCH):
+    return http_json("%s/blocks?from=%d&count=%d" % (peer, start, count), timeout=30)
 
 
 def fork_point(chain, peer):
-    """Highest height where our block equals the peer's (0 = genesis). Checks back at most 2000 blocks."""
+    """Highest height where our block equals the peer's (0 = genesis). Checks back at most 2000 blocks.
+    v2.1: one /hashes request covers the whole range; older peers are asked block by block as before."""
     h = min(chain.height(), http_json(peer + "/info")["height"])
     stop = max(0, h - 2000)
+    try:
+        hs = http_json("%s/hashes?from=%d&count=%d" % (peer, stop, h - stop + 1), timeout=30)
+        if isinstance(hs, list) and len(hs) == h - stop + 1:
+            for i in range(h, stop - 1, -1):
+                if hs[i - stop] == chain.blocks[i]["hash"]:
+                    return i
+            return None
+    except Exception:
+        pass
     while h > stop:
         try:
             if http_json("%s/block/%d" % (peer, h))["hash"] == chain.blocks[h]["hash"]:
@@ -344,6 +447,61 @@ def fork_point(chain, peer):
             return None
         h -= 1
     return h if h == 0 else None
+
+
+class _Prefetch:
+    """Downloads the next batch while the current one is being checked."""
+
+    def __init__(self, peer, start):
+        self.peer = peer
+        self._start(start)
+
+    def _start(self, start):
+        self.at, self.res = start, {}
+
+        def run(r=self.res, at=start):
+            try:
+                r["blks"] = fetch_blocks(self.peer, at)
+            except Exception as e:
+                r["err"] = e
+        self.t = threading.Thread(target=run, daemon=True)
+        self.t.start()
+
+    def get(self, start):
+        if start != self.at:                    # the chain moved some other way: fetch what is needed now
+            self._start(start)
+        self.t.join()
+        if "err" in self.res:
+            raise self.res["err"]
+        return self.res.get("blks") or []
+
+    def next(self, start):
+        self._start(start)
+
+
+def apply_from(chain, peer, start, target_work, stop_at=None):
+    """Pipelined download + parallel proof-of-work check + batched apply. Returns blocks added."""
+    added, pf = 0, _Prefetch(peer, start)
+    while chain.work < target_work:
+        blks = pf.get(start)
+        if not isinstance(blks, list) or not blks:
+            break
+        if len(blks) >= 100:                    # a full batch: start downloading the next one right away
+            pf.next(start + len(blks))
+        n, err = chain.submit_batch(blks, hash_blocks(blks))
+        added += n
+        SYNC["blocks"] += n
+        SYNC["height"] = chain.height()
+        el = time.time() - SYNC["since"]
+        SYNC["rate"] = SYNC["blocks"] / el if el > 0 else 0.0
+        if err or n < len(blks):
+            SYNC["last"] = err
+            break
+        start = chain.height() + 1
+        if len(blks) < 100 or (stop_at and chain.height() >= stop_at):
+            if chain.work >= target_work:
+                break
+    return added
 
 
 def full_replay(chain, peer):
@@ -357,15 +515,11 @@ def full_replay(chain, peer):
     for b in mine:
         if not new._add(dict(b), time.time() + 10 ** 9, persist=False, trusted=True)[0]:
             return False
-    start = fp + 1
-    while True:
-        blks = fetch_blocks(peer, start)
-        if not blks:
-            break
-        for b in blks:
-            if not new.submit(b)[0]:
-                return False
-        start = new.height() + 1
+    try:
+        info = http_json(peer + "/info")
+    except Exception:
+        return False
+    apply_from(new, peer, fp + 1, info.get("work", 0))
     if new.work > chain.work:
         chain.replace(new)
         return True
@@ -376,17 +530,21 @@ def sync_from(chain, peer, info=None):
     info = info or http_json(peer + "/info")
     if info.get("work", 0) <= chain.work:
         return
-    while chain.work < info["work"]:
-        blks = fetch_blocks(peer, chain.height() + 1)
-        if not blks:
-            break
-        if not all(chain.submit(b)[0] for b in blks):
-            break
-    if chain.work < info["work"]:
-        full_replay(chain, peer)
+    SYNC.update(active=True, peer=peer, start=chain.height(), target=int(info.get("height", 0)), since=time.time(),
+                blocks=0, rate=0.0, last="")
+    try:
+        apply_from(chain, peer, chain.height() + 1, info["work"])
+        if chain.work < info["work"]:
+            full_replay(chain, peer)
+    finally:
+        SYNC.update(active=False, height=chain.height(), last_done=time.time())
+        el = time.time() - SYNC["since"]
+        if SYNC["blocks"] >= 20:
+            print("synced %d blocks from %s in %.1fs (%.0f blocks/s)" % (SYNC["blocks"], peer, el,
+                                                                         SYNC["blocks"] / max(el, 1e-9)), flush=True)
 
 
-NET_VERSION = "1.2"
+NET_VERSION = APP_VERSION   # shown to peers (was "1.2" in 1.0.x); not a chain rule
 MAX_PEERS = 64           # peers a node keeps
 PEX_INTERVAL = 60        # seconds between asking peers for their peer lists
 DROP_AFTER = 6           # failed contacts in a row before a discovered peer is forgotten (seeds are never forgotten)
@@ -678,8 +836,11 @@ class Node:
                     break
                 try:
                     sync_from(self.chain, u)
-                except Exception:
-                    pass
+                except Exception as e:
+                    SYNC.update(active=False, last=str(e)[:120])
+            with self.lock:                     # still behind someone (new blocks arrived meanwhile): go again now
+                if any(st["ok"] and st.get("work", 0) > self.chain.work for st in self.peers.values()):
+                    self.wake.set()
             if time.time() - self.last_pex > PEX_INTERVAL:
                 self.last_pex = time.time()
                 threading.Thread(target=self.peer_exchange, daemon=True).start()
@@ -735,8 +896,11 @@ def make_handler(node):
             self.send_header("Content-Type", "application/json")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.end_headers()
+                self.wfile.write(data)
+            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                pass                       # the other side gave up waiting: nothing to do
 
         def do_GET(self):
             path, _, qs = self.path.partition("?")
@@ -768,10 +932,30 @@ def make_handler(node):
                 self._send(chain.template(q["address"], algo))
             elif path == "/blocks":
                 try:
-                    s, c = int(q.get("from", 1)), min(100, int(q.get("count", 100)))
+                    s, c = int(q.get("from", 1)), max(0, min(SYNC_BATCH, int(q.get("count", 100))))
                     self._send(chain.blocks[max(s, 1):max(s, 1) + c])
                 except ValueError:
                     self._send(dict(error="bad range"), 400)
+            elif path == "/tip":                 # tiny and cheap: miners poll it every second to drop stale work
+                t = chain.tip
+                self._send(dict(height=t["height"], hash=t["hash"]))
+            elif path == "/hashes":
+                try:
+                    s, c = max(0, int(q.get("from", 0))), max(0, min(5000, int(q.get("count", 1000))))
+                    with chain.lock:
+                        self._send([b["hash"] for b in chain.blocks[s:s + c]])
+                except ValueError:
+                    self._send(dict(error="bad range"), 400)
+            elif path == "/syncstatus":
+                if self.client_address[0] not in ("127.0.0.1", "::1"):
+                    return self._send(dict(error="local only"), 403)
+                with node.lock:
+                    best = max([st.get("height", -1) for st in node.peers.values() if st["ok"]] +
+                               [v["height"] for v in node.inbound.values()
+                                if time.time() - v["last_seen"] <= INBOUND_TIMEOUT] + [-1])
+                self._send(dict(SYNC, height=chain.height(), best_peer_height=best,
+                                behind=max(0, best - chain.height()), verify_threads=VERIFY_THREADS,
+                                batch=SYNC_BATCH))
             elif path.startswith("/block/"):
                 try:
                     self._send(chain.blocks[int(path[7:])])
@@ -824,6 +1008,34 @@ def make_handler(node):
     return H
 
 
+_LOCKS = []
+
+
+def lock_datadir(datadir):
+    """Only one node may use a data folder. A second node waits here, BEFORE reading the chain, so it can never
+    write blocks from an old copy of the chain (that is how a block got written twice in 2.1.0's first build)."""
+    os.makedirs(datadir, exist_ok=True)
+    f = open(os.path.join(datadir, "node.lock"), "a+")
+    warned = False
+    while True:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _LOCKS.append(f)
+            return
+        except OSError:
+            if not warned:
+                print("Another FIZZY node is using %s - waiting; this node takes over when that one stops." % datadir,
+                      flush=True)
+                warned = True
+            time.sleep(5)
+
+
 def main():
     ap = argparse.ArgumentParser(description="FIZZY node")
     ap.add_argument("--datadir", default="fizzy_data")
@@ -840,7 +1052,7 @@ def main():
         import fizzy_cpu
         fizzy_cpu.watch_parent(a.parent)
     check_law()
-    os.makedirs(a.datadir, exist_ok=True)
+    lock_datadir(a.datadir)
     if a.host != "127.0.0.1" and os.name == "nt":
         try:                                   # public node: keep Windows awake while it runs
             import ctypes

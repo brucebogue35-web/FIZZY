@@ -1,6 +1,6 @@
-"""FIZZY HQ: the full control dashboard (v12).
-Mining control, live hashrate, CPU/RAM, node/chain/peers, wallet (balance, send, history), explorer search,
-mempool, earnings estimates, security status and logs - all on one page.
+"""FIZZY HQ: the full control dashboard (2.1).
+Mining control (solo or pool), live hashrate, CPU/RAM, chain sync progress, pool stats, node/chain/peers,
+wallet (balance, send, history), explorer search, mempool, earnings, security and logs - all on one screen.
 Open http://127.0.0.1:8650/  (only this computer can reach it)."""
 import ctypes
 import json
@@ -15,8 +15,165 @@ import fizzy_minedash as MD          # reuses the proven node/miner process cont
 from fizzy_minedash import S, LOG, HERE, DASH_PORT, get, do_start, do_stop, status, ensure_node
 import params as P
 
+from fizzy_version import VERSION
+
 HIST = []          # (time, H/s) samples for the chart, longer than the miner's own history
 SEC = {"checked": 0}
+POOL_FILE = os.path.join(HERE, "pool.txt")         # the pool URL the owner chose (Pool mode)
+AUTO_FILE = os.path.join(HERE, "fizzy_auto.json")   # owner's start-up choices (not a program file)
+AUTO_DEFAULT = dict(autostart=False, host_pool=False, mode="solo", algo="rx")
+POOLP = {"proc": None}
+POOLV = {"t": 0, "data": None, "url": ""}           # cached pool stats (fetched in the background, every 5 s)
+LOCAL_POOL = "http://127.0.0.1:8655"
+
+
+def auto():
+    try:
+        return dict(AUTO_DEFAULT, **json.load(open(AUTO_FILE)))
+    except Exception:
+        return dict(AUTO_DEFAULT)
+
+
+def save_auto(**kw):
+    a = auto()
+    a.update({k: v for k, v in kw.items() if k in AUTO_DEFAULT})
+    with open(AUTO_FILE, "w") as f:
+        json.dump(a, f)
+    return a
+
+
+def pool_up(url=None, timeout=1.5):
+    import urllib.request
+    try:
+        with urllib.request.urlopen((url or LOCAL_POOL) + "/pool/tip", timeout=timeout) as r:
+            return "height" in json.loads(r.read())
+    except Exception:
+        return False
+
+
+def ensure_pool():
+    """Run this PC's pool hidden, as part of FIZZY HQ (it stops when HQ closes). Payouts are unlocked from HQ."""
+    if pool_up():
+        return True
+    p = POOLP["proc"]
+    if p and p.poll() is None:
+        return False                                   # still starting
+    import subprocess
+    POOLP["proc"] = subprocess.Popen([sys.executable, "-u", "fizzy_pool.py", "--parent", str(os.getpid()), "--host",
+                                      "0.0.0.0", "--password-stdin"], cwd=HERE, creationflags=MD.FLAGS,
+                                     stdin=subprocess.PIPE, stdout=open(os.path.join(HERE, "pool.log"), "ab"),
+                                     stderr=subprocess.STDOUT)
+    try:
+        POOLP["proc"].stdin.write(b"\n")              # no password yet: payouts wait until unlocked in HQ
+        POOLP["proc"].stdin.close()
+    except Exception:
+        pass
+    MD.log("POOL started on this PC (port 8655)")
+    return False
+
+
+def mining_pool_url(mode):
+    if mode != "pool":
+        return ""
+    return pool_url() or (LOCAL_POOL if auto()["host_pool"] else "")
+
+
+def miner_alive():
+    p = S.get("miner_proc")
+    return bool(p and p.poll() is None)
+
+
+def startup():
+    """Everything at once: node, this PC's pool (if hosted) and mining (if auto-start is on)."""
+    a = auto()
+    ensure_node()
+    if a["host_pool"]:
+        ensure_pool()
+        for _ in range(30):
+            if pool_up():
+                break
+            time.sleep(1)
+    if a["autostart"]:
+        url = mining_pool_url(a["mode"])
+        if a["mode"] == "pool" and not url:
+            MD.log("AUTO-START: pool mode but no pool address - mining solo")
+        do_start(0, a["algo"], url)
+        MD.log("AUTO-START: mining %s" % ("on pool " + url if url else "solo"))
+    threading.Thread(target=watchdog, daemon=True).start()
+
+
+def watchdog():
+    """Keeps node, pool and miner running. If one stops, it is started again (the miner only if you did not press Stop)."""
+    while True:
+        time.sleep(10)
+        try:
+            if not MD.node_up():
+                MD.log("WATCHDOG: node not answering - starting it")
+                ensure_node()
+            if auto()["host_pool"] and not pool_up(timeout=3):
+                p = POOLP["proc"]
+                if p and p.poll() is None:
+                    POOLP["stuck"] = POOLP.get("stuck", 0) + 1
+                    if POOLP["stuck"] >= 6:                # running but not answering for a minute: restart it
+                        MD.log("WATCHDOG: pool not answering for 60s - restarting it")
+                        p.kill()
+                        POOLP["stuck"] = 0
+                        ensure_pool()
+                else:
+                    MD.log("WATCHDOG: pool not answering - starting it")
+                    ensure_pool()
+            else:
+                POOLP["stuck"] = 0
+            want = S.get("want")
+            if want and not miner_alive() and time.time() - S.get("want_t", 0) > 30:
+                MD.log("WATCHDOG: miner stopped - starting it again")
+                do_start(*want)
+        except Exception as e:
+            MD.log("watchdog problem: %s" % e)
+
+
+def pool_url():
+    try:
+        u = open(POOL_FILE).read().strip()
+        return u if u.startswith(("http://", "https://")) else ""
+    except OSError:
+        return ""
+
+
+def _pool_fetch(url, addr):
+    import urllib.request
+    out = {"url": url}
+    try:
+        with urllib.request.urlopen(url + "/pool/stats", timeout=4) as r:
+            st = json.loads(r.read())
+        st.pop("payments", None)
+        st["blocks"] = st.get("blocks", [])[:8]
+        out["stats"] = st
+        if addr:
+            with urllib.request.urlopen(url + "/pool/miner/" + addr, timeout=4) as r:
+                out["me"] = json.loads(r.read())
+    except Exception as e:
+        out["error"] = "pool not reachable" if "refused" in str(e).lower() or "timed out" in str(e).lower() else str(e)[:100]
+    return out
+
+
+def pool_view(addr):
+    """Stats from the chosen pool (or from a pool running on this PC). Never slows the dashboard down."""
+    url = (S.get("pool") if S.get("miner_proc") and S["miner_proc"].poll() is None else "") or pool_url()
+    local = False
+    if not url:
+        url, local = LOCAL_POOL, True
+    if time.time() - POOLV["t"] > 5 or POOLV["url"] != url:
+        POOLV.update(t=time.time(), url=url)
+
+        def run():
+            d = _pool_fetch(url, addr)
+            d["local"] = local
+            if local and "error" in d:
+                d = None                                   # no pool chosen and none on this PC: hide the panel data
+            POOLV["data"] = d
+        threading.Thread(target=run, daemon=True).start()
+    return dict(POOLV["data"] or {}, chosen=pool_url())
 
 
 # ---------- system load (no extra packages) ----------
@@ -130,6 +287,14 @@ def full():
     st["cpu"] = cpu_percent()
     st["ram"] = ram()
     st["security"] = security()
+    st["version"] = VERSION
+    try:
+        st["sync"] = get("/syncstatus", timeout=2)
+    except Exception:
+        st["sync"] = None
+    st["poolv"] = pool_view(st.get("address", ""))
+    st["auto"] = auto()
+    st["pool_hosted"] = dict(on=st["auto"]["host_pool"], up=pool_up(timeout=0.5))
     st["params"] = dict(tx_fee=P.TX_FEE_BP / 100, network=P.NETWORK, dev_fee=P.DEV_FEE_BP / 100, block_time=P.BLOCK_TIME, reward=P.REWARD / P.COIN, halving=P.HALVING, retarget=P.RETARGET,
                         min_fee=P.MIN_FEE / P.COIN, ticker=P.TICKER, rpc_port=P.RPC_PORT)
     try:
@@ -153,9 +318,11 @@ def do_send(to, amount, password):
     if u != u.to_integral_value() or u < P.MIN_AMOUNT:
         return False, "amount must be at least 0.005 FZY with at most 8 decimals"
     amt = int(u)
+    wp = os.path.join(HERE, "wallet.json")
+    if W.is_encrypted(wp) and not password:
+        return False, "type your wallet password"          # never fall back to a console prompt (HQ would hang)
     try:
-        w = W.load_wallet(os.path.join(HERE, "wallet.json"), password if password else None) \
-            if W.is_encrypted(os.path.join(HERE, "wallet.json")) else W.load_wallet(os.path.join(HERE, "wallet.json"))
+        w = W.load_wallet(wp, password) if W.is_encrypted(wp) else W.load_wallet(wp)
     except ValueError as e:
         return False, str(e)
     acct = get("/balance/" + w["address"])
@@ -194,7 +361,10 @@ class H(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
-        self.wfile.write(b)
+        try:
+            self.wfile.write(b)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            pass                     # the browser closed the page or reloaded: nothing to do
 
     def host_ok(self):
         return self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost")
@@ -224,8 +394,43 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             body = {}
         if self.path == "/api/start":
-            threading.Thread(target=do_start, args=(body.get("threads", 0), body.get("algo", "rx")), daemon=True).start()
+            mode = "pool" if body.get("mode") == "pool" else "solo"
+            pool = mining_pool_url(mode)
+            if mode == "pool" and not pool:
+                return self.send({"ok": False, "msg": "Type the pool address, or tick Host my pool"})
+            save_auto(mode=mode, algo="fizzy" if body.get("algo") == "fizzy" else "rx")
+            threading.Thread(target=do_start, args=(body.get("threads", 0), body.get("algo", "rx"), pool), daemon=True).start()
             return self.send({"ok": True})
+        if self.path == "/api/auto":
+            kw = {k: bool(body[k]) for k in ("autostart", "host_pool") if k in body}
+            a = save_auto(**kw)
+            if a["host_pool"]:
+                threading.Thread(target=ensure_pool, daemon=True).start()
+            elif POOLP["proc"] and POOLP["proc"].poll() is None:
+                POOLP["proc"].terminate()
+                MD.log("POOL stopped (Host my pool off)")
+            MD.log("SETTINGS auto-start %s, host pool %s" % ("on" if a["autostart"] else "off", "on" if a["host_pool"] else "off"))
+            return self.send({"ok": True, "auto": a})
+        if self.path == "/api/poolunlock":
+            try:
+                import fizzy_wallet as W
+                r = W.call(LOCAL_POOL + "/pool/unlock", {"password": str(body.get("password", ""))})
+                POOLV.update(t=0)
+                MD.log("POOL payouts %s" % ("unlocked" if r.get("ok") else "not unlocked: " + str(r.get("msg"))))
+                return self.send({"ok": bool(r.get("ok")), "msg": r.get("msg", "")})
+            except Exception as e:
+                return self.send({"ok": False, "msg": "pool not running on this PC"})
+        if self.path == "/api/pool":
+            u = str(body.get("url", "")).strip().rstrip("/")
+            if u and not u.startswith(("http://", "https://")):
+                u = "http://" + u
+            if u and (len(u) > 200 or any(c in u for c in " \r\n\t\"'<>`\\")):
+                return self.send({"ok": False, "msg": "bad address"})
+            with open(POOL_FILE, "w") as f:
+                f.write(u)
+            POOLV.update(t=0, data=None)
+            MD.log("POOL set to %s" % (u or "none (solo)"))
+            return self.send({"ok": True, "url": u})
         if self.path == "/api/stop":
             do_stop()
             return self.send({"ok": True})
@@ -267,7 +472,7 @@ def main():
         return
     print("FIZZY HQ: http://127.0.0.1:%d/" % DASH_PORT)
     print("Keep this window open. Close it to stop the dashboard, the node and the miner.")
-    threading.Thread(target=ensure_node, daemon=True).start()
+    threading.Thread(target=startup, daemon=True).start()
     if "--no-browser" not in sys.argv:
         threading.Timer(1.5, lambda: webbrowser.open("http://127.0.0.1:%d/" % DASH_PORT)).start()
     try:
@@ -276,9 +481,9 @@ def main():
         pass
     finally:
         do_stop()
-        n = S["node_proc"]
-        if n and n.poll() is None:
-            n.terminate()
+        for n in (S["node_proc"], POOLP["proc"]):
+            if n and n.poll() is None:
+                n.terminate()
 
 
 if __name__ == "__main__":

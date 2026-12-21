@@ -22,7 +22,8 @@ NODE_URL = "http://127.0.0.1:%d" % P.RPC_PORT
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 S = dict(speedmode="", phase="idle", msg="", node_proc=None, miner_proc=None, threads=0, hps=0.0, hist=[], found=0,
-         rejected=0, since=0, work_h=0, work_diff=0, last_ok=0)
+         rejected=0, since=0, work_h=0, work_diff=0, last_ok=0, pool="", shares_ok=0, shares_bad=0, shares_stale=0,
+         share_diff=0, fresh=0)
 LOG = collections.deque(maxlen=60)
 LOCK = threading.Lock()
 
@@ -105,8 +106,15 @@ def reader(proc):
                 S["work_h"], S["work_diff"], S["hps"] = int(p[1]), int(p[3]), float(p[4])
                 if "threads" in p:
                     S["threads"] = int(p[p.index("threads") + 1])
+                if "shares" in p:                    # pool mode: shares N ok M bad K stale  share-diff D
+                    i = p.index("shares")
+                    S["shares_ok"], S["shares_bad"], S["shares_stale"] = int(p[i + 1]), int(p[i + 3]), int(p[i + 5])
+                    if "share-diff" in p:
+                        S["share_diff"] = int(p[p.index("share-diff") + 1])
+                if "fresh work)" in line:
+                    S["fresh"] += 1
                 S["hist"] = (S["hist"] + [S["hps"]])[-90:]
-            elif "block ACCEPTED" in line:
+            elif "block ACCEPTED" in line:          # solo block, or "pool block ACCEPTED" found by this miner
                 S["found"] += 1
                 S["last_ok"] = time.time()
             elif "block rejected" in line:
@@ -116,7 +124,9 @@ def reader(proc):
     S["phase"] = "idle" if S["miner_proc"] is proc else S["phase"]
 
 
-def do_start(threads, algo="rx"):
+def do_start(threads, algo="rx", pool=""):
+    S["want"] = (threads, algo, pool)            # what the owner asked for: the HQ watchdog keeps it running
+    S["want_t"] = time.time()
     with LOCK:
         if S["miner_proc"] and S["miner_proc"].poll() is None:
             return
@@ -127,14 +137,18 @@ def do_start(threads, algo="rx"):
             return
         addr = address()
         threads = max(0, min(int(threads or 0), os.cpu_count() or 2))  # 0 = FIZZY standard: all CPU threads minus 2
-        S.update(speedmode="", threads=threads, hps=0.0, hist=[], found=0, rejected=0, since=time.time())
-        p = subprocess.Popen([sys.executable, "-u", "fizzy_miner.py", "--node", NODE_URL, "--address", addr,
-                              "--threads", str(threads), "--parent", str(os.getpid()), "--slice", "5", "--algo", "fizzy" if algo == "fizzy" else "rx"], cwd=HERE, creationflags=FLAGS,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        S.update(speedmode="", threads=threads, hps=0.0, hist=[], found=0, rejected=0, since=time.time(), pool=pool or "",
+                 shares_ok=0, shares_bad=0, shares_stale=0, share_diff=0, fresh=0)
+        cmd = [sys.executable, "-u", "fizzy_miner.py", "--node", NODE_URL, "--address", addr,
+               "--threads", str(threads), "--parent", str(os.getpid()), "--slice", "5" if not pool else "20",
+               "--algo", "fizzy" if algo == "fizzy" else "rx"]
+        if pool:
+            cmd += ["--pool", pool]
+        p = subprocess.Popen(cmd, cwd=HERE, creationflags=FLAGS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         S["miner_proc"] = p
         S["phase"] = "preparing"
         S["algo"] = "fizzy" if algo == "fizzy" else "rx"
-        log("MINER STARTED, %s, %s" % ("FIZZYHASH" if algo == "fizzy" else "RandomX rx/0", "%d threads" % threads if threads else "auto threads"))
+        log("MINER STARTED%s, %s, %s" % (" on pool " + pool if pool else " solo", "FIZZYHASH" if algo == "fizzy" else "RandomX rx/0", "%d threads" % threads if threads else "auto threads"))
         threading.Thread(target=reader, args=(p,), daemon=True).start()
     except Exception as e:
         S["phase"] = "idle"
@@ -142,6 +156,7 @@ def do_start(threads, algo="rx"):
 
 
 def do_stop():
+    S["want"] = None                             # owner stopped mining: the watchdog leaves it stopped
     p = S["miner_proc"]
     S["miner_proc"] = None
     if p and p.poll() is None:
@@ -162,7 +177,9 @@ def status():
                cpus=os.cpu_count() or 2, hps=S["hps"], hist=S["hist"], found=S["found"], rejected=S["rejected"],
                uptime=int(time.time() - S["since"]) if mining else 0, work_diff=S["work_diff"],
                log=list(LOG)[-14:], ticker=P.TICKER, reward=P.REWARD / P.COIN, halving=P.HALVING,
-               block_time=P.BLOCK_TIME, retarget=P.RETARGET, node=False)
+               block_time=P.BLOCK_TIME, retarget=P.RETARGET, node=False, pool=S["pool"] if mining else "",
+               shares_ok=S["shares_ok"], shares_bad=S["shares_bad"], shares_stale=S["shares_stale"],
+               share_diff=S["share_diff"], fresh=S["fresh"])
     try:
         out["address"] = json.load(open("wallet.json"))["address"]
     except Exception:
@@ -198,7 +215,10 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(b)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(b)
+        try:
+            self.wfile.write(b)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            pass                     # the browser closed the page or reloaded: nothing to do
 
     def host_ok(self):
         return self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost")

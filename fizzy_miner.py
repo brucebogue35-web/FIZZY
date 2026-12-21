@@ -1,7 +1,10 @@
-"""FIZZY CPU miner: multi-threaded (native code releases the GIL), talks to a node over HTTP."""
+"""FIZZY CPU miner: multi-threaded (native code releases the GIL), talks to a node over HTTP.
+v2.1: pool mining (--pool URL: shares, the pool pays you), and the miner checks the chain tip every second,
+so after a new block it switches to new work within about a second instead of finishing a whole slice."""
 import argparse
 import json
 import os
+import queue
 import threading
 import time
 import urllib.request
@@ -83,7 +86,40 @@ def http(url, data=None):
         return json.loads(e.read())
 
 
-def mine_once(work, threads, max_seconds, algo="fizzy", vms=None, order=None, control=None):
+class TipWatch:
+    """Checks the chain tip every second (node /tip, or pool /pool/tip). New block = current work is stale."""
+
+    def __init__(self, url):
+        self.url, self.tip, self.changed = url, None, threading.Event()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _get(self):
+        try:
+            r = http(self.url)
+            if "hash" in r:
+                return r["hash"]
+        except Exception:
+            return None
+        try:                                    # an older node without /tip
+            return http(self.url.rsplit("/", 1)[0] + "/info").get("tip")
+        except Exception:
+            return None
+
+    def arm(self, tip):
+        self.tip = tip
+        self.changed.clear()
+
+    def _run(self):
+        while True:
+            t = self._get()
+            if t and self.tip and t != self.tip:
+                self.changed.set()
+            time.sleep(1)
+
+
+def mine_once(work, threads, max_seconds, algo="fizzy", vms=None, order=None, control=None, watch=None, shares=None):
+    """One round on one piece of work. Solo: stops at a block. Pool (shares = a queue): every hash under the
+    share target goes into the queue and mining carries on. Stops early when the tip changes or threads change."""
     order = order or list(range(threads))
     hdr = bytes.fromhex(work["header"])
     target = bytes.fromhex(work["target"])
@@ -96,12 +132,19 @@ def mine_once(work, threads, max_seconds, algo="fizzy", vms=None, order=None, co
         fizzy_cpu.pin(order[i])
         nonce = i * BATCH
         while not stop.is_set() and time.time() < deadline and nonce < 2 ** 32:
-            r = fizzyrx.scan(vms[i], hdr, nonce, BATCH, target) if algo == "rx" else fizzyhash.scan(hdr, nonce, BATCH, target)
-            counts[i] += BATCH
-            if r:
-                result["nonce"], result["hash"] = r
-                stop.set()
-                return
+            a, end = nonce, min(nonce + BATCH, 2 ** 32)
+            while a < end:
+                r = fizzyrx.scan(vms[i], hdr, a, end - a, target) if algo == "rx" else fizzyhash.scan(hdr, a, end - a, target)
+                if not r:
+                    break
+                if shares is None:
+                    result["nonce"], result["hash"] = r
+                    counts[i] += r[0] - nonce + 1
+                    stop.set()
+                    return
+                shares.put((work, r[0]))
+                a = r[0] + 1
+            counts[i] += end - nonce
             nonce += threads * BATCH
 
     ts = [threading.Thread(target=worker, args=(i,), daemon=True) for i in range(threads)]
@@ -113,9 +156,42 @@ def mine_once(work, threads, max_seconds, algo="fizzy", vms=None, order=None, co
             t.join(0.25)
         if control and control.poll():          # owner changed the thread count: restart this round with it
             stop.set()
+        if watch and watch.changed.is_set():    # new block on the network: this work is stale, get new work now
+            stop.set()
+            result["stale"] = True
     for t in ts:
         t.join()
     return result, sum(counts) / max(time.time() - t0, 1e-9)
+
+
+class ShareSender:
+    """Sends pool shares in the background so mining never waits for the network."""
+
+    def __init__(self, pool, watch):
+        self.pool, self.watch, self.q = pool, watch, queue.Queue()
+        self.ok = self.bad = self.stale = self.blocks = 0
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        while True:
+            work, nonce = self.q.get()
+            try:
+                r = http(self.pool + "/pool/submit", dict(job_id=work["job_id"], nonce=nonce))
+            except Exception as e:
+                print("pool not reachable:", e, flush=True)
+                self.bad += 1
+                continue
+            if r.get("ok"):
+                self.ok += 1
+                if r.get("block"):
+                    self.blocks += 1
+                    print("  pool block ACCEPTED at height %d - found by this miner" % work["height"], flush=True)
+            elif r.get("stale"):
+                self.stale += 1
+                self.watch.changed.set()
+            else:
+                self.bad += 1
+                print("  share rejected: %s" % r.get("msg"), flush=True)
 
 
 def _max_power_plan():
@@ -144,7 +220,10 @@ def boost_priority():
             k.SetThreadExecutionState.argtypes = [wintypes.DWORD]
             k.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
             h = k.GetCurrentProcess()
-            # Normal priority on purpose: at HIGH, 14 busy threads starve FIZZY HQ and the node (tested 21 Dec 2026).
+            # Below-normal priority (v2.1.1): the miner still gets every spare CPU cycle, but the node, the pool and
+            # FIZZY HQ always come first, even at all 16 threads. At HIGH, 14 threads starved HQ (21 Dec 2026); at
+            # normal, 16 threads starved the hosted pool and node (22 Dec 2026). Power throttling stays off below.
+            k.SetPriorityClass(h, 0x00004000)                     # BELOW_NORMAL_PRIORITY_CLASS
             k.SetThreadExecutionState(0x80000001)                 # ES_CONTINUOUS | ES_SYSTEM_REQUIRED: no sleep while mining
 
             class THROTTLE(ctypes.Structure):
@@ -154,7 +233,7 @@ def boost_priority():
             ok_thr = k.SetProcessInformation(h, 4, ctypes.byref(st), ctypes.sizeof(st))   # ProcessPowerThrottling
             print("Max speed: power throttling off %s" % ("yes" if ok_thr else "FAILED"), flush=True)
         else:
-            os.nice(-5)
+            os.nice(5)
     except Exception as e:
         print("Max speed setup problem:", e, flush=True)
 
@@ -174,6 +253,8 @@ def main():
     ap.add_argument("--blocks", type=int, default=0, help="stop after N blocks found (0 = forever)")
     ap.add_argument("--algo", default="rx", choices=["rx", "fizzy"], help="rx = RandomX (rx/0), fizzy = FIZZYHASH")
     ap.add_argument("--slice", type=int, default=20, help="seconds per work/report cycle")
+    ap.add_argument("--pool", default="", help="mine on a FIZZY pool, e.g. http://118.82.235.248:8655 (the pool pays you)")
+    ap.add_argument("--worker", default="", help="name for this computer on the pool (default: computer name)")
     a = ap.parse_args()
     from fizzy_node import check_law
     check_law()
@@ -207,6 +288,9 @@ def main():
     a.threads = control.value
     print("Thread counter: press + or - in this window (or use FIZZY HQ) to raise or lower threads, 1 to %d." % ncpu, flush=True)
     found = 0
+    if a.pool:
+        return mine_pool(a, control, vms, order)
+    watch = TipWatch(a.node.rstrip("/") + "/tip")
     print("Mining FIZZY (%s) with %d threads to %s" % ("RandomX rx/0" if a.algo == "rx" else "FIZZYHASH", a.threads, a.address))
     while a.blocks == 0 or found < a.blocks:
         try:
@@ -214,8 +298,12 @@ def main():
             if "error" in work:
                 print("node error:", work["error"])
                 return
-            res, hps = mine_once(work, control.value, a.slice, a.algo, vms, order, control)
-            print("height %d diff %d  %.0f H/s  threads %d" % (work["height"], work["diff"], hps, control.value))
+            watch.arm(bytes.fromhex(work["header"])[4:36].hex())   # the tip this work builds on
+            res, hps = mine_once(work, control.value, a.slice, a.algo, vms, order, control, watch)
+            print("height %d diff %d  %.0f H/s  threads %d%s" % (work["height"], work["diff"], hps, control.value,
+                                                                 "  (new block on network: fresh work)" if res.get("stale") else ""))
+            if res.get("stale"):
+                continue
             if res:
                 hdr = bytearray.fromhex(work["header"])
                 hdr[76:80] = res["nonce"].to_bytes(4, "little")
@@ -224,6 +312,36 @@ def main():
                 found += 1 if r.get("ok") else 0
         except Exception as e:
             print("connection problem:", e)
+            time.sleep(3)
+
+
+def mine_pool(a, control, vms, order):
+    import socket
+    pool = a.pool.rstrip("/")
+    if not pool.startswith(("http://", "https://")):
+        pool = "http://" + pool
+    worker = (a.worker or socket.gethostname() or "worker")[:32]
+    watch = TipWatch(pool + "/pool/tip")
+    sender = ShareSender(pool, watch)
+    print("Mining FIZZY (%s) with %d threads on pool %s as %s / %s" % ("RandomX rx/0" if a.algo == "rx" else "FIZZYHASH",
+                                                                    control.value, pool, a.address, worker), flush=True)
+    while True:
+        try:
+            work = http("%s/pool/work?address=%s&algo=%s&worker=%s" % (pool, a.address, a.algo,
+                                                                     urllib.request.quote(worker)))
+            if "error" in work:
+                print("pool error:", work["error"], flush=True)
+                time.sleep(5)
+                continue
+            watch.arm(work["tip"])
+            res, hps = mine_once(work, control.value, a.slice, a.algo, vms, order, control, watch, sender.q)
+            print("height %d diff %d  %.0f H/s  threads %d  shares %d ok %d bad %d stale  share-diff %d%s" % (
+                work["height"], work["diff"], hps, control.value, sender.ok, sender.bad, sender.stale, work["share_diff"],
+                "  (new block on network: fresh work)" if res.get("stale") else ""), flush=True)
+            if a.blocks and sender.blocks >= a.blocks:
+                return
+        except Exception as e:
+            print("pool connection problem:", e, flush=True)
             time.sleep(3)
 
 

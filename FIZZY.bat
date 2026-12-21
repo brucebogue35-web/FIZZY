@@ -3,7 +3,7 @@ cd /d "%~dp0"
 title FIZZY
 :menu
 cls
-echo ======== FIZZY (FZY) v14 ========
+echo ======== FIZZY (FZY) 2.1.0 ========
 echo  1  Setup: build and self-test     (first time, each computer)
 echo  2  Tune: measure this computer's speed
 echo  3  Set difficulty from combined speed
@@ -17,6 +17,7 @@ echo  M  Classic mining dashboard
 echo  D  Demo dashboard (fake data, colours)
 echo  V  Verify program files (integrity check)
 echo  S  Run as SEED NODE (public, always on)
+echo  P  Run a MINING POOL (other miners join, pool pays them)
 echo  L  LAUNCH MAINNET (once only)
 echo  9  Quit
 echo.
@@ -35,6 +36,7 @@ if /i "%C%"=="M" start "FIZZY mining dashboard" "%~dp0MINEDASH.bat"
 if /i "%C%"=="D" call "%~dp0DASH.bat"
 if /i "%C%"=="V" call "%~dp0VERIFY.bat"
 if /i "%C%"=="S" start "FIZZY seed node" "%~dp0SEEDNODE.bat"
+if /i "%C%"=="P" start "FIZZY pool" "%~dp0POOL.bat"
 if /i "%C%"=="L" call "%~dp0LAUNCH.bat"
 if "%C%"=="9" exit /b 0
 goto menu

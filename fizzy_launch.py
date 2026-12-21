@@ -27,7 +27,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE)
 sys.path.insert(0, HERE)
-VERSION = "1.0.0"
+from fizzy_version import VERSION   # release number lives in fizzy_version.py
 
 RELEASE_SKIP_DIRS = {"__pycache__", "LAUNCH_DOCS", "FIZZY_release"}
 RELEASE_SKIP_PREFIX = ("wallet", "fizzy_data", "signed_tx", "launch_record", "node.log", "tuned.json", "node.txt",

@@ -5,199 +5,268 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FIZZY HQ</title>
 <style>
+/* FIZZY HQ 2.1 - the whole dashboard fits on one screen: no page scrolling. Long lists scroll inside their panel. */
 :root{
-  --bg:#07111f; --panel:rgba(16,32,54,.72); --line:rgba(120,200,255,.14);
+  --bg:#07111f; --panel:rgba(16,32,54,.74); --line:rgba(120,200,255,.14);
   --ink:#e8f4ff; --dim:#8aa4bf; --fizz:#3ff2c8; --lime:#c6ff4a; --soda:#4cc3ff;
-  --warn:#ffb84a; --bad:#ff5c7a; --good:#3ff2c8;
+  --warn:#ffb84a; --bad:#ff5c7a; --good:#3ff2c8; --gap:10px; --fs:13px;
 }
+@media (max-height:820px){:root{--gap:8px;--fs:12px}}
+@media (max-height:700px){:root{--gap:6px;--fs:11.5px}.sw{margin-top:2px}.th .n{font-size:1.6em}.cpuline{display:none}}
 *{box-sizing:border-box}
-html,body{margin:0;background:radial-gradient(1200px 700px at 80% -10%,#123a5e 0%,transparent 60%),
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(1200px 700px at 80% -10%,#123a5e 0%,transparent 60%),
   radial-gradient(900px 600px at -10% 110%,#0c3b3a 0%,transparent 55%),var(--bg);color:var(--ink);
-  font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;min-height:100vh}
+  font:var(--fs)/1.4 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
 #bubbles{position:fixed;inset:0;pointer-events:none;z-index:0}
-.wrap{position:relative;z-index:1;max-width:1500px;margin:0 auto;padding:18px}
-header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:16px}
-.logo{font-weight:800;font-size:26px;letter-spacing:.5px}
+.app{position:relative;z-index:1;height:100vh;display:grid;grid-template-rows:auto auto minmax(0,1fr);gap:var(--gap);padding:var(--gap) calc(var(--gap) + 4px)}
+header{display:flex;align-items:center;gap:12px;min-width:0}
+.logo{font-weight:800;font-size:1.65em;letter-spacing:.5px;white-space:nowrap}
 .logo b{background:linear-gradient(90deg,var(--fizz),var(--lime));-webkit-background-clip:text;background-clip:text;color:transparent}
-.logo small{font-size:12px;color:var(--dim);font-weight:600;margin-left:6px}
-.pills{display:flex;gap:8px;flex-wrap:wrap;flex:1}
-.pill{display:flex;align-items:center;gap:6px;padding:5px 11px;border-radius:99px;background:var(--panel);
-  border:1px solid var(--line);font-size:12px;color:var(--dim)}
-.dot{width:8px;height:8px;border-radius:50%;background:#556}
+.logo small{font-size:.5em;color:var(--dim);font-weight:600;margin-left:6px}
+.pills{display:flex;gap:6px;flex:1;min-width:0;overflow:hidden}
+.pill{display:flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;background:var(--panel);border:1px solid var(--line);font-size:.92em;color:var(--dim);white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:#556;flex:none}
 .dot.good{background:var(--good);box-shadow:0 0 8px var(--good)} .dot.bad{background:var(--bad)} .dot.warn{background:var(--warn)}
-.clock{font-variant-numeric:tabular-nums;color:var(--dim)}
-.grid{display:grid;gap:14px;grid-template-columns:repeat(12,1fr)}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;
-  backdrop-filter:blur(8px);min-width:0}
-.card h2{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:var(--dim);font-weight:700;
-  display:flex;justify-content:space-between;align-items:center}
-.s2{grid-column:span 2}.s3{grid-column:span 3}.s4{grid-column:span 4}.s5{grid-column:span 5}.s6{grid-column:span 6}
-.s7{grid-column:span 7}.s8{grid-column:span 8}.s12{grid-column:span 12}
-@media(max-width:1100px){.s2{grid-column:span 4}.s3,.s4,.s5{grid-column:span 6}.s6,.s7,.s8{grid-column:span 12}}
-@media(max-width:640px){.grid>*{grid-column:span 12!important}}
-.kpi .v{font-size:26px;font-weight:750;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.kpi .u{font-size:13px;color:var(--dim);font-weight:600;margin-left:4px}
-.kpi .sub{font-size:12px;color:var(--dim);margin-top:2px}
-canvas{display:block;width:100%}
-.btn{border:0;border-radius:10px;padding:10px 16px;font-weight:700;font-size:14px;cursor:pointer;color:#04121c}
+.clock{font-variant-numeric:tabular-nums;color:var(--dim);white-space:nowrap}
+.kpis{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:var(--gap)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:calc(var(--gap) + 2px) calc(var(--gap) + 4px);backdrop-filter:blur(8px);min-width:0;min-height:0}
+.kpi{padding:calc(var(--gap) - 2px) calc(var(--gap) + 2px)}
+.kpi h2,.card h2{margin:0 0 6px;font-size:.84em;text-transform:uppercase;letter-spacing:1.1px;color:var(--dim);font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:6px;white-space:nowrap}
+.kpi h2{margin-bottom:2px}
+.kpi .v{font-size:1.6em;font-weight:750;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.2}
+.kpi .u{font-size:.55em;color:var(--dim);font-weight:600;margin-left:3px}
+.kpi .sub{font-size:.88em;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.main{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,5fr) minmax(0,4fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:var(--gap);min-height:0}
+.main>.card{display:flex;flex-direction:column;overflow:hidden}
+.fill{flex:1;min-height:0;overflow:auto}
+.chartbox{flex:1;min-height:0;position:relative}
+.chartbox canvas{position:absolute;inset:0;width:100%;height:100%}
+canvas{display:block}
+.btn{border:0;border-radius:8px;padding:.55em 1em;font-weight:700;font-size:1em;cursor:pointer;color:#04121c;white-space:nowrap}
 .btn.go{background:linear-gradient(90deg,var(--fizz),var(--lime))} .btn.stop{background:var(--bad);color:#fff}
 .btn.ghost{background:transparent;border:1px solid var(--line);color:var(--ink)}
+.btn.sm{padding:.3em .7em;font-size:.92em}
 .btn:disabled{opacity:.45;cursor:default}
-.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-label{font-size:12px;color:var(--dim)}
-select,input{background:rgba(0,0,0,.28);border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:8px 10px;font:inherit}
+.row{display:flex;gap:6px;align-items:center;min-width:0}
+label{font-size:.88em;color:var(--dim)}
+select,input{background:rgba(0,0,0,.28);border:1px solid var(--line);color:var(--ink);border-radius:7px;padding:.4em .6em;font:inherit;min-width:0}
 input:focus,select:focus{outline:1px solid var(--soda)}
-input[type=range]{padding:0;accent-color:var(--fizz)}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th{text-align:left;color:var(--dim);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.8px;padding:6px 6px;border-bottom:1px solid var(--line)}
-td{padding:6px;border-bottom:1px solid rgba(255,255,255,.04);font-variant-numeric:tabular-nums;white-space:nowrap}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;color:var(--dim);font-weight:600;font-size:.82em;text-transform:uppercase;letter-spacing:.7px;padding:4px 5px;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(14,28,48,.96)}
+td{padding:4px 5px;border-bottom:1px solid rgba(255,255,255,.04);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0}
 tr.mine td{color:var(--lime)}
-.mono{font-family:Consolas,"Cascadia Mono",monospace;font-size:12px}
-.tag{font-size:11px;padding:2px 7px;border-radius:6px;background:rgba(76,195,255,.15);color:var(--soda)}
-.tag.fz{background:rgba(198,255,74,.14);color:var(--lime)}
-.gauge{display:flex;gap:16px}
-.gauge>div{flex:1;text-align:center}
-.bar{height:8px;border-radius:9px;background:rgba(255,255,255,.07);overflow:hidden;margin-top:6px}
+.mono{font-family:Consolas,"Cascadia Mono",monospace;font-size:.93em}
+.tag{font-size:.84em;padding:1px 7px;border-radius:6px;background:rgba(76,195,255,.15);color:var(--soda);font-weight:600;text-transform:none;letter-spacing:0}
+.tag.fz{background:rgba(198,255,74,.14);color:var(--lime)} .tag.bad{background:rgba(255,92,122,.16);color:var(--bad)}
+.bar{height:6px;border-radius:9px;background:rgba(255,255,255,.07);overflow:hidden;margin-top:3px}
 .bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--fizz),var(--lime));width:0;transition:width .6s}
-.log{height:220px;overflow:auto;background:rgba(0,0,0,.3);border-radius:10px;padding:10px;font-family:Consolas,monospace;font-size:12px;color:#b9d3ea;white-space:pre-wrap}
-.sec li{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.05);gap:10px}
-.sec ul{list-style:none;margin:0;padding:0}
 .ok{color:var(--good)} .no{color:var(--bad)} .meh{color:var(--warn)}
-.addr{display:flex;gap:8px;align-items:center;background:rgba(0,0,0,.25);border-radius:8px;padding:8px 10px;overflow:hidden}
-.addr span{overflow:hidden;text-overflow:ellipsis}
-.scroll{max-height:260px;overflow:auto}
-.msg{font-size:12px;margin-top:6px;min-height:16px}
-.empty{color:var(--dim);font-size:13px;padding:10px 0}
-.nodes{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin-top:4px}
-.ncell{background:rgba(0,0,0,.28);border:1px solid var(--line);border-left:4px solid var(--good);border-radius:12px;padding:10px 12px;min-width:0}
+.empty{color:var(--dim);padding:6px 0}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;flex:none}
+.seg button{background:transparent;border:0;color:var(--dim);padding:.35em .9em;font:inherit;font-weight:700;cursor:pointer}
+.seg button.on{background:linear-gradient(90deg,var(--fizz),var(--lime));color:#04121c}
+.th{display:flex;align-items:center;gap:6px}
+.th .n{font-size:1.9em;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;min-width:2ch;text-align:center}
+.th .btn{width:2.2em;padding:.2em 0;font-size:1.2em}
+.gauges{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.gauges b{font-variant-numeric:tabular-nums}
+.kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 10px}
+.kv>div{min-width:0}
+.kv b{display:block;font-size:1.12em;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kv label{white-space:nowrap}
+.sect{border-top:1px solid var(--line);margin-top:7px;padding-top:7px}
+.addr{display:flex;gap:6px;align-items:center;background:rgba(0,0,0,.25);border-radius:7px;padding:5px 8px;min-width:0}
+.addr span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.msg{font-size:.92em;min-height:1.3em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tabs{display:flex;gap:2px;margin:-2px 0 8px;border-bottom:1px solid var(--line);flex:none}
+.tabs button{background:transparent;border:0;border-bottom:2px solid transparent;color:var(--dim);padding:.3em .65em;font:inherit;font-weight:700;cursor:pointer;white-space:nowrap}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--fizz)}
+.pane{display:none;flex:1;min-height:0;flex-direction:column}
+.pane.on{display:flex}
+.log{background:rgba(0,0,0,.3);border-radius:8px;padding:8px;font-family:Consolas,monospace;font-size:.92em;color:#b9d3ea;white-space:pre-wrap;margin:0}
+.nodes{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px}
+.ncell{background:rgba(0,0,0,.28);border:1px solid var(--line);border-left:3px solid var(--good);border-radius:9px;padding:6px 8px;min-width:0}
 .ncell.lost{border-left-color:var(--bad);opacity:.7}.ncell.me{border-left-color:var(--soda);background:rgba(76,195,255,.08)}
-.ncell .nt{display:flex;align-items:center;gap:6px;font-weight:700;font-size:13px}
-.ncell .na{font-family:Consolas,"Cascadia Mono",monospace;font-size:12px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:4px 0 6px}
-.ncell dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0;font-size:12px}
-.ncell dt{color:var(--dim)}.ncell dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ndot{width:9px;height:9px;border-radius:50%;background:var(--good);box-shadow:0 0 8px var(--good);flex:none}
+.ncell .nt{display:flex;align-items:center;gap:6px;font-weight:700}
+.ncell .na{font-family:Consolas,monospace;font-size:.9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:2px 0}
+.ncell .nd{display:flex;justify-content:space-between;color:var(--dim);font-size:.9em;gap:6px;white-space:nowrap}
+.ndot{width:8px;height:8px;border-radius:50%;background:var(--good);box-shadow:0 0 8px var(--good);flex:none}
 .lost .ndot{background:var(--bad);box-shadow:none}.me .ndot{background:var(--soda);box-shadow:0 0 8px var(--soda)}
 .ncell .tag{margin-left:auto}
+.sec li{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.05);gap:10px;white-space:nowrap}
+.sec li>*:last-child{overflow:hidden;text-overflow:ellipsis}
+.sec ul{list-style:none;margin:0;padding:0}
+.lockbox{border:2px solid var(--warn);background:rgba(255,184,74,.10);border-radius:10px;padding:8px 10px;margin-top:6px;flex:none}
+.lockbox.on{border-color:var(--good);background:rgba(63,242,200,.08)}
+.lockbox .lt{display:flex;align-items:center;gap:8px;font-weight:800;font-size:1.08em;margin-bottom:6px}
+.lockbox .lt .tag{margin-left:auto}
+.lockbox input{flex:1;font-size:1.05em;padding:.55em .7em}
+.lockbox .btn{font-size:1.05em;padding:.55em 1.2em}
+.lockbox.on .lrow,.lockbox.on .lhelp{display:none}
+.lhelp{color:var(--dim);font-size:.9em;margin-top:4px;white-space:normal}
+.sw{display:flex;gap:12px;margin-top:6px;flex-wrap:wrap}
+.sw label{display:flex;align-items:center;gap:5px;color:var(--ink);cursor:pointer;white-space:nowrap}
+.sw input{accent-color:var(--fizz);width:15px;height:15px;margin:0}
+.minis{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap);flex:1;min-height:0}
+.minis>div{display:flex;flex-direction:column;min-height:0}
+/* narrow windows: fall back to a scrolling page so nothing is ever cut off */
+@media (max-width:1050px),(max-height:560px){
+  html,body{overflow:auto}.app{height:auto}.kpis{grid-template-columns:repeat(4,1fr)}
+  .main{grid-template-columns:1fr;grid-template-rows:none}.main>.card{min-height:320px}}
 </style>
 </head>
 <body>
 <canvas id="bubbles"></canvas>
-<div class="wrap">
+<div class="app">
 <header>
   <div class="logo"><b>FIZZY</b> HQ<small id="netTag">FZY</small></div>
   <div class="pills">
     <div class="pill"><span class="dot" id="pNode"></span><span id="tNode">Node</span></div>
+    <div class="pill"><span class="dot" id="pSync"></span><span id="tSync">Sync</span></div>
     <div class="pill"><span class="dot" id="pMiner"></span><span id="tMiner">Miner</span></div>
-    <div class="pill"><span class="dot" id="pWallet"></span><span id="tWallet">Wallet</span></div>
-    <div class="pill"><span class="dot" id="pInt"></span><span id="tInt">Integrity</span></div>
+    <div class="pill"><span class="dot" id="pPool"></span><span id="tPool">Pool</span></div>
     <div class="pill"><span class="dot" id="pPeers"></span><span id="tPeers">Peers</span></div>
+    <div class="pill"><span class="dot" id="pWallet"></span><span id="tWallet">Wallet</span></div>
+    <div class="pill"><span class="dot" id="pInt"></span><span id="tInt">Files</span></div>
   </div>
   <div class="clock" id="clock"></div>
 </header>
 
-<div class="grid">
-  <!-- KPIs -->
-  <div class="card kpi s2"><h2>Hashrate</h2><div class="v"><span id="kHps">0</span><span class="u">H/s</span></div><div class="sub">avg <span id="kAvg">0</span> · peak <span id="kPeak">0</span></div></div>
-  <div class="card kpi s2"><h2>Balance</h2><div class="v"><span id="kBal">–</span><span class="u">FZY</span></div><div class="sub">nonce <span id="kNonce">–</span></div></div>
-  <div class="card kpi s2"><h2>Blocks found</h2><div class="v" id="kFound">0</div><div class="sub"><span id="kRej">0</span> rejected · <span id="kAcc">–</span> accepted</div></div>
-  <div class="card kpi s2"><h2>Chain height</h2><div class="v" id="kHeight">–</div><div class="sub">avg block <span id="kGap">–</span></div></div>
-  <div class="card kpi s2"><h2>Est. time to block</h2><div class="v" id="kEta">–</div><div class="sub">at current speed</div></div>
-  <div class="card kpi s2"><h2>Est. per day</h2><div class="v"><span id="kDay">–</span><span class="u">FZY</span></div><div class="sub">solo, at current speed</div></div>
+<div class="kpis">
+  <div class="card kpi"><h2>Hashrate</h2><div class="v"><span id="kHps">0</span><span class="u">H/s</span></div><div class="sub">avg <span id="kAvg">0</span> · peak <span id="kPeak">0</span></div></div>
+  <div class="card kpi"><h2>Balance</h2><div class="v"><span id="kBal">–</span><span class="u">FZY</span></div><div class="sub" id="kBalSub">nonce –</div></div>
+  <div class="card kpi"><h2 id="kFoundH">Blocks found</h2><div class="v" id="kFound">0</div><div class="sub" id="kFoundSub">–</div></div>
+  <div class="card kpi"><h2>Chain height</h2><div class="v" id="kHeight">–</div><div class="sub">avg block <span id="kGap">–</span></div></div>
+  <div class="card kpi"><h2>Sync</h2><div class="v" id="kSync">–</div><div class="sub" id="kSyncSub">–</div></div>
+  <div class="card kpi"><h2 id="kEtaH">Time to block</h2><div class="v" id="kEta">–</div><div class="sub" id="kEtaSub">at current speed</div></div>
+  <div class="card kpi"><h2>Est. per day</h2><div class="v"><span id="kDay">–</span><span class="u">FZY</span></div><div class="sub" id="kDaySub">at current speed</div></div>
+  <div class="card kpi"><h2>Peers</h2><div class="v" id="kPeers">–</div><div class="sub" id="kPeersSub">–</div></div>
+</div>
 
-  <!-- chart + control -->
-  <div class="card s8"><h2>Live hashrate <span id="chartInfo" class="mono"></span></h2><canvas id="cHash" height="230"></canvas></div>
-  <div class="card s4"><h2>Mining control <span id="phase" class="tag">idle</span></h2>
-    <div class="row" style="margin-bottom:12px">
-      <div style="flex:1"><label>Algorithm</label><br>
-        <select id="algo" style="width:100%"><option value="rx">RandomX rx/0 (fast mode)</option><option value="fizzy">FIZZYHASH</option></select></div>
+<div class="main">
+  <!-- 1. mining control -->
+  <div class="card"><h2>Mining control <span id="phase" class="tag">idle</span></h2>
+    <div class="row" style="justify-content:space-between"><div class="seg"><button id="mSolo" class="on">Solo</button><button id="mPool">Pool</button></div>
+      <select id="algo" style="flex:1"><option value="rx">RandomX rx/0</option><option value="fizzy">FIZZYHASH</option></select></div>
+    <div class="row" id="poolRow" style="margin-top:6px;display:none"><input id="poolIn" placeholder="Pool address, e.g. http://118.82.235.248:8655" style="flex:1"><button class="btn ghost sm" id="bPoolSave">Save</button></div>
+    <div class="msg" id="modeMsg" style="color:var(--dim)"></div>
+    <div class="th" style="margin:3px 0" title="Thread counter: changes live while mining">
+      <button class="btn ghost" id="thDown" title="One thread less">−</button>
+      <div><div class="n" id="thNum">–</div><div style="font-size:.85em;color:var(--dim);text-align:center">of <span id="thMax">–</span></div></div>
+      <button class="btn ghost" id="thUp" title="One thread more">+</button>
+      <input id="thIn" inputmode="numeric" style="width:3.6em" title="Type a thread count and press Enter">
+      <button class="btn ghost sm" id="thStd">Std <span id="thStdN">–</span></button>
     </div>
-    <label>Thread counter <span style="color:var(--dim)">(you set it; applies live while mining)</span></label>
-    <div class="row" style="margin:6px 0 2px;gap:8px">
-      <button class="btn ghost" id="thDown" style="width:46px;font-size:20px;padding:6px 0" title="One thread less">−</button>
-      <div style="text-align:center;min-width:96px"><div id="thNum" style="font-size:34px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums">–</div>
-        <div style="font-size:11px;color:var(--dim)">of <span id="thMax">–</span> threads</div></div>
-      <button class="btn ghost" id="thUp" style="width:46px;font-size:20px;padding:6px 0" title="One thread more">+</button>
-      <input id="thIn" inputmode="numeric" style="width:64px" title="Type a thread count and press Enter">
-      <button class="btn ghost" id="thStd" style="padding:8px 10px">Standard (<span id="thStdN">–</span>)</button>
-    </div>
-    <div id="thNote" style="font-size:12px;color:var(--dim);min-height:16px">Running: <b id="thRun">–</b></div>
-    <div class="row" style="margin:12px 0">
-      <button class="btn go" id="bStart">▶ Start mining</button>
+    <div class="msg" style="color:var(--dim)">Running: <b id="thRun">–</b></div>
+    <div class="row" style="margin:4px 0 8px">
+      <button class="btn go" id="bStart" style="flex:1">▶ Start</button>
       <button class="btn stop" id="bStop">■ Stop</button>
       <button class="btn ghost" id="bNode" title="Start the node without mining">Node</button>
     </div>
-    <div class="gauge">
-      <div><label>CPU load</label><div class="v" style="font-size:20px;font-weight:700" id="gCpu">–</div><div class="bar"><i id="bCpu"></i></div></div>
-      <div><label>RAM used</label><div class="v" style="font-size:20px;font-weight:700" id="gRam">–</div><div class="bar"><i id="bRam"></i></div></div>
+    <div class="gauges">
+      <div><label>CPU</label> <b id="gCpu">–</b><div class="bar"><i id="bCpu"></i></div></div>
+      <div><label>RAM</label> <b id="gRam">–</b><div class="bar"><i id="bRam"></i></div></div>
     </div>
-    <div class="sub" style="margin-top:10px;font-size:12px;color:var(--dim)"><span id="cpuInfo"></span> · <span id="speedmode"></span> · uptime <span id="uptime">0s</span></div>
+    <div class="msg cpuline" style="color:var(--dim);margin-top:5px"><span id="cpuInfo"></span> · <span id="speedmode"></span> · up <span id="uptime">0s</span></div>
+    <div class="sw">
+      <label title="When FIZZY starts, start mining straight away (last Solo/Pool and algorithm you used)"><input type="checkbox" id="aAuto"> Auto-start mining</label>
+      <label title="Run this PC's pool (port 8655) inside FIZZY HQ - starts and stops with HQ"><input type="checkbox" id="aPool"> Host my pool</label>
+    </div>
   </div>
 
-  <!-- blocks + chain charts -->
-  <div class="card s7"><h2>Recent blocks</h2><div class="scroll"><table>
-    <thead><tr><th>Height</th><th>Algo</th><th>Hash</th><th>Age</th><th>Txs</th><th>Reward</th><th>Miner</th></tr></thead>
-    <tbody id="blocks"><tr><td colspan="7" class="empty">Waiting for the node…</td></tr></tbody></table></div></div>
-  <div class="card s5"><h2>Block times <span class="mono" style="color:var(--dim)">target <span id="target"></span></span></h2><canvas id="cGap" height="110"></canvas>
-    <h2 style="margin-top:12px">Difficulty</h2><canvas id="cDiff" height="110"></canvas></div>
+  <!-- 2. live hashrate -->
+  <div class="card"><h2>Live hashrate <span id="chartInfo" class="mono" style="text-transform:none"></span></h2>
+    <div class="chartbox"><canvas id="cHash"></canvas></div></div>
 
-  <!-- wallet -->
-  <div class="card s6"><h2>Wallet <span id="wEnc" class="tag"></span></h2>
-    <div class="addr"><span class="mono" id="wAddr">–</span><button class="btn ghost" id="bCopy" style="padding:4px 10px;margin-left:auto">Copy</button></div>
-    <div class="row" style="margin-top:12px">
-      <input id="sTo" placeholder="Send to FZY… address" style="flex:2;min-width:200px">
-      <input id="sAmt" placeholder="Amount (2% fee)" style="width:130px" inputmode="decimal">
-      <input id="sPw" type="password" placeholder="Wallet password" style="width:160px" autocomplete="off">
+  <!-- 3. pool + sync -->
+  <div class="card"><h2>Pool <span id="poolTag" class="tag">solo</span></h2>
+    <div class="fill" id="poolBox"><div class="empty">Loading…</div></div>
+    <div class="lockbox" id="unlockRow" style="display:none">
+      <div class="lt"><span id="lockIcon">🔒</span><span id="lockTitle">Pool payouts: LOCKED</span><span class="tag bad" id="lockTag">off</span></div>
+      <div class="row lrow">
+        <input id="uPw" type="password" placeholder="Type your wallet password here" autocomplete="off">
+        <button class="btn go" id="bUnlock">🔓 Unlock payouts</button></div>
+      <div class="lhelp" id="uMsg">Your pool pays other miners from your wallet. Unlock once each time FIZZY starts. The password stays in memory only.</div>
+    </div>
+    <div class="sect"><h2 style="margin-bottom:3px">Chain sync <span id="syncTag" class="tag">–</span></h2>
+      <div class="bar" style="height:8px"><i id="bSync"></i></div>
+      <div class="msg" id="syncMsg" style="color:var(--dim);margin-top:3px">–</div></div>
+  </div>
+
+  <!-- 4. blocks + charts -->
+  <div class="card"><h2>Recent blocks <span class="mono" style="color:var(--dim);text-transform:none">target <span id="target"></span></span></h2>
+    <div class="fill"><table style="table-layout:fixed">
+      <thead><tr><th style="width:17%">Height</th><th style="width:24%">Algo</th><th style="width:14%">Age</th><th style="width:10%">Txs</th><th>Miner</th></tr></thead>
+      <tbody id="blocks"><tr><td colspan="5" class="empty">Waiting for the node…</td></tr></tbody></table></div>
+    <div class="minis" style="flex:0 0 32%;margin-top:6px">
+      <div><label>Block times</label><div class="chartbox"><canvas id="cGap"></canvas></div></div>
+      <div><label>Difficulty</label><div class="chartbox"><canvas id="cDiff"></canvas></div></div>
+    </div>
+  </div>
+
+  <!-- 5. wallet -->
+  <div class="card"><h2>Wallet <span id="wEnc" class="tag"></span></h2>
+    <div class="addr"><span class="mono" id="wAddr">–</span><button class="btn ghost sm" id="bCopy">Copy</button></div>
+    <div class="row" style="margin-top:6px">
+      <input id="sTo" placeholder="Send to FZY… address" style="flex:3">
+      <input id="sAmt" placeholder="Amount" style="flex:1" inputmode="decimal">
+    </div>
+    <div class="row" style="margin-top:6px">
+      <input id="sPw" type="password" placeholder="Wallet password" style="flex:1" autocomplete="off">
+      <span id="sFee" class="mono" style="color:var(--dim);font-size:.9em;white-space:nowrap">fee 2%</span>
       <button class="btn go" id="bSend">Send</button>
     </div>
     <div class="msg" id="sMsg"></div>
-    <h2 style="margin-top:8px">My transactions</h2>
-    <div class="scroll" style="max-height:180px"><table><thead><tr><th>Height</th><th>Type</th><th>Amount</th><th>With</th></tr></thead><tbody id="mytx"></tbody></table></div>
+    <h2 style="margin-top:2px">My transactions</h2>
+    <div class="fill"><table style="table-layout:fixed"><thead><tr><th style="width:17%">Height</th><th style="width:20%">Type</th><th style="width:25%">Amount</th><th>With</th></tr></thead><tbody id="mytx"></tbody></table></div>
   </div>
 
-  <!-- network -->
-  <div class="card s6"><h2>Network</h2>
-    <div class="grid" style="grid-template-columns:repeat(4,1fr);gap:10px">
-      <div class="kpi"><label>Supply mined</label><div class="v" style="font-size:18px" id="nSupply">–</div></div>
-      <div class="kpi"><label>Next halving</label><div class="v" style="font-size:18px" id="nHalv">–</div></div>
-      <div class="kpi"><label>Diff RandomX</label><div class="v" style="font-size:18px" id="nDrx">–</div></div>
-      <div class="kpi"><label>Diff FIZZYHASH</label><div class="v" style="font-size:18px" id="nDfz">–</div></div>
+  <!-- 6. tabs -->
+  <div class="card">
+    <div class="tabs" id="tabs">
+      <button data-p="nodes" class="on">Nodes <span id="peerCount" class="mono"></span></button><button data-p="net">Network</button><button data-p="exp">Explorer</button><button data-p="earn">Earnings</button><button data-p="sec">Security</button><button data-p="log">Log</button>
     </div>
-    <label style="display:block;margin-top:10px">Halving progress</label><div class="bar"><i id="bHalv"></i></div>
-    <h2 style="margin-top:14px">Mempool <span id="mpCount" class="mono"></span></h2>
-    <div class="scroll" style="max-height:120px"><table><tbody id="mempool"></tbody></table></div>
+    <div class="pane on" id="p-nodes">
+      <div class="fill"><div class="nodes" id="peers"><div class="empty">Loading…</div></div></div>
+      <div class="row" style="margin-top:6px"><input id="peerIn" placeholder="Add peer: http://192.168.1.20:8645" style="flex:1"><button class="btn ghost sm" id="bPeer">Add</button><span class="mono" style="color:var(--dim);font-size:.85em" id="peerUpd"></span></div>
+    </div>
+    <div class="pane" id="p-net">
+      <div class="kv">
+        <div><label>Supply mined</label><b id="nSupply">–</b></div><div><label>Next halving</label><b id="nHalv">–</b></div><div><label>Mempool</label><b id="mpCount">–</b></div>
+        <div><label>Diff RandomX</label><b id="nDrx">–</b></div><div><label>Diff FIZZYHASH</label><b id="nDfz">–</b></div><div><label>Fees (law)</label><b id="nFees">–</b></div>
+      </div>
+      <label style="margin-top:6px;display:block">Halving progress</label><div class="bar"><i id="bHalv"></i></div>
+      <h2 style="margin-top:8px">Mempool</h2>
+      <div class="fill"><table style="table-layout:fixed"><tbody id="mempool"></tbody></table></div>
+    </div>
+    <div class="pane" id="p-exp">
+      <div class="row"><input id="q" placeholder="Block height, block hash or FZY address" style="flex:1"><button class="btn ghost sm" id="bQ">Search</button></div>
+      <pre id="qOut" class="log fill" style="margin-top:6px"></pre>
+    </div>
+    <div class="pane" id="p-earn">
+      <div class="row"><div style="flex:1"><label>Hashrate (H/s)</label><input id="eH" style="width:100%" inputmode="decimal"></div>
+        <div style="flex:1"><label>Algorithm</label><select id="eA" style="width:100%"><option value="rx">RandomX</option><option value="fizzy">FIZZYHASH</option></select></div></div>
+      <table style="margin-top:6px"><tbody>
+        <tr><td style="max-width:none">Per block (avg wait)</td><td id="eBlk" style="text-align:right;max-width:none">–</td></tr>
+        <tr><td style="max-width:none">Per hour</td><td id="eHr" style="text-align:right;max-width:none">–</td></tr>
+        <tr><td style="max-width:none">Per day</td><td id="eDay" style="text-align:right;max-width:none">–</td></tr>
+        <tr><td style="max-width:none">Per week</td><td id="eWk" style="text-align:right;max-width:none">–</td></tr>
+        <tr><td style="max-width:none">Per 30 days</td><td id="eMo" style="text-align:right;max-width:none">–</td></tr>
+      </tbody></table>
+      <div class="msg" style="color:var(--dim);white-space:normal;margin-top:4px">Estimate from network difficulty, after the 2% dev share. Pool or solo, the long-run average is the same; a pool pays smaller amounts more often.</div>
+    </div>
+    <div class="pane sec" id="p-sec"><div class="fill"><ul>
+      <li><span>Wallet encryption</span><b id="secW">–</b></li>
+      <li><span>Cipher</span><span id="secC" class="mono">–</span></li>
+      <li><span>Signatures</span><span id="secS" class="mono">–</span></li>
+      <li><span>Chain-bound signing</span><span id="secD" class="mono">–</span></li>
+      <li><span>Program files</span><b id="secI">–</b></li>
+      <li><span>Release signed by</span><span id="secG" class="mono">–</span></li>
+      <li><span>FIZZY version</span><span id="secV" class="mono">–</span></li>
+      <li><span>Dashboard reachable from</span><span class="ok">this computer only</span></li>
+    </ul></div></div>
+    <div class="pane" id="p-log"><div class="log fill" id="log"></div></div>
   </div>
-
-  <!-- connected nodes: one cell per node, live every 3 seconds -->
-  <div class="card s12"><h2>Connected nodes <span id="peerCount" class="mono"></span> <span class="mono" style="color:var(--dim)" id="peerUpd"></span></h2>
-    <div class="nodes" id="peers"><div class="empty">Loading…</div></div>
-    <div class="row" style="margin-top:10px"><input id="peerIn" placeholder="http://192.168.1.20:8645" style="flex:1;max-width:420px"><button class="btn ghost" id="bPeer">Add peer</button></div>
-  </div>
-
-  <!-- explorer, earnings, security, log -->
-  <div class="card s4"><h2>Explorer search</h2>
-    <div class="row"><input id="q" placeholder="Block height, block hash or FZY address" style="flex:1"><button class="btn ghost" id="bQ">Search</button></div>
-    <pre id="qOut" class="log" style="height:200px;margin-top:10px"></pre></div>
-  <div class="card s4"><h2>Earnings calculator</h2>
-    <label>Hashrate (H/s)</label><input id="eH" style="width:100%" inputmode="decimal">
-    <div class="row" style="margin-top:8px"><div style="flex:1"><label>Algorithm</label><br><select id="eA" style="width:100%"><option value="rx">RandomX</option><option value="fizzy">FIZZYHASH</option></select></div></div>
-    <table style="margin-top:10px"><tbody>
-      <tr><td>Per block (avg wait)</td><td id="eBlk" style="text-align:right">–</td></tr>
-      <tr><td>Per hour</td><td id="eHr" style="text-align:right">–</td></tr>
-      <tr><td>Per day</td><td id="eDay" style="text-align:right">–</td></tr>
-      <tr><td>Per week</td><td id="eWk" style="text-align:right">–</td></tr>
-      <tr><td>Per 30 days</td><td id="eMo" style="text-align:right">–</td></tr>
-    </tbody></table>
-    <div class="sub" style="font-size:11px;color:var(--dim);margin-top:6px">Solo estimate from network difficulty. Real results vary with luck and with other miners.</div></div>
-  <div class="card s4 sec"><h2>Security</h2><ul>
-    <li><span>Wallet encryption</span><b id="secW">–</b></li>
-    <li><span>Cipher</span><span id="secC" class="mono">–</span></li>
-    <li><span>Signatures</span><span id="secS" class="mono">–</span></li>
-    <li><span>Chain-bound signing</span><span id="secD" class="mono">–</span></li>
-    <li><span>Program files</span><b id="secI">–</b></li>
-    <li><span>Release signed by</span><span id="secG" class="mono" style="overflow:hidden;text-overflow:ellipsis">–</span></li>
-    <li><span>Dashboard reachable from</span><span class="ok">this computer only</span></li>
-  </ul></div>
-  <div class="card s12"><h2>Activity log</h2><div class="log" id="log"></div></div>
 </div>
 </div>
 
@@ -207,84 +276,145 @@ const fmt=(n,d=0)=>n==null||isNaN(n)?"–":Number(n).toLocaleString(undefined,{m
 const big=n=>n==null?"–":n>=1e9?fmt(n/1e9,2)+"G":n>=1e6?fmt(n/1e6,2)+"M":n>=1e3?fmt(n/1e3,1)+"k":fmt(n,0);
 const dur=s=>{if(s==null||!isFinite(s))return"–";s=Math.max(0,s);if(s<90)return Math.round(s)+"s";if(s<5400)return Math.round(s/60)+"m";if(s<172800)return (s/3600).toFixed(1)+"h";return (s/86400).toFixed(1)+"d"};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let D=null, peak=0;
+const short=a=>a?esc(a.slice(0,10))+"…"+esc(a.slice(-4)):"–";
+let D=null, peak=0, MODE="solo";
+try{MODE=localStorage.getItem("fzMode")||"solo"}catch(e){MODE="solo"}
 
 async function api(p,b){const r=await fetch(p,b?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}:{});return r.json()}
 function setPill(id,txt,cls,label){$("p"+id).className="dot "+cls;$("t"+id).textContent=label+": "+txt}
 
-/* ---------- charts (plain canvas) ---------- */
-function prep(c){const r=c.getBoundingClientRect(),dpr=devicePixelRatio||1;c.width=r.width*dpr;c.height=c.getAttribute("height")*dpr;const x=c.getContext("2d");x.scale(dpr,dpr);return [x,r.width,+c.getAttribute("height")]}
+/* ---------- charts (plain canvas, sized to their panel) ---------- */
+function prep(c){const r=c.getBoundingClientRect(),dpr=devicePixelRatio||1;c.width=Math.max(1,r.width*dpr);c.height=Math.max(1,r.height*dpr);const x=c.getContext("2d");x.scale(dpr,dpr);return [x,r.width,r.height]}
 function line(c,pts,color,fill){
-  const [x,w,h]=prep(c);x.clearRect(0,0,w,h);
-  if(pts.length<2){x.fillStyle="#8aa4bf";x.font="13px Segoe UI";x.fillText("No data yet",12,h/2);return}
-  const max=Math.max(...pts)*1.15||1,pl=48,pb=18,W=w-pl-6,H=h-pb-8;
+  const [x,w,h]=prep(c);x.clearRect(0,0,w,h);if(h<20)return;
+  if(pts.length<2){x.fillStyle="#8aa4bf";x.font="12px Segoe UI";x.fillText("No data yet",8,h/2);return}
+  const max=Math.max(...pts)*1.15||1,pl=44,pb=6,W=w-pl-4,H=h-pb-8,rows=h>120?4:2;
   x.strokeStyle="rgba(120,200,255,.10)";x.fillStyle="#8aa4bf";x.font="11px Segoe UI";
-  for(let i=0;i<=4;i++){const y=8+H*i/4;x.beginPath();x.moveTo(pl,y);x.lineTo(w-6,y);x.stroke();x.fillText(big(max*(1-i/4)),4,y+4)}
-  const X=i=>pl+W*i/(pts.length-1),Y=v=>8+H*(1-v/max);
-  const g=x.createLinearGradient(0,8,0,8+H);g.addColorStop(0,fill);g.addColorStop(1,"rgba(0,0,0,0)");
+  for(let i=0;i<=rows;i++){const y=6+H*i/rows;x.beginPath();x.moveTo(pl,y);x.lineTo(w-4,y);x.stroke();x.fillText(big(max*(1-i/rows)),2,y+4)}
+  const X=i=>pl+W*i/(pts.length-1),Y=v=>6+H*(1-v/max);
+  const g=x.createLinearGradient(0,6,0,6+H);g.addColorStop(0,fill);g.addColorStop(1,"rgba(0,0,0,0)");
   x.beginPath();pts.forEach((v,i)=>i?x.lineTo(X(i),Y(v)):x.moveTo(X(i),Y(v)));
-  x.lineTo(X(pts.length-1),8+H);x.lineTo(pl,8+H);x.closePath();x.fillStyle=g;x.fill();
+  x.lineTo(X(pts.length-1),6+H);x.lineTo(pl,6+H);x.closePath();x.fillStyle=g;x.fill();
   x.beginPath();pts.forEach((v,i)=>i?x.lineTo(X(i),Y(v)):x.moveTo(X(i),Y(v)));x.strokeStyle=color;x.lineWidth=2;x.stroke();
 }
 function bars(c,vals,target){
-  const [x,w,h]=prep(c);x.clearRect(0,0,w,h);
-  if(!vals.length){x.fillStyle="#8aa4bf";x.font="13px Segoe UI";x.fillText("Needs 2+ blocks",12,h/2);return}
-  const max=Math.max(target*2,...vals),bw=(w-10)/vals.length;
-  vals.forEach((v,i)=>{const bh=Math.max(2,(h-14)*Math.min(v,max)/max);x.fillStyle=v>target*1.5?"#ffb84a":v<target/2?"#4cc3ff":"#3ff2c8";
-    x.fillRect(5+i*bw+1,h-bh-2,Math.max(1,bw-2),bh)});
-  const ty=h-2-(h-14)*target/max;x.setLineDash([4,4]);x.strokeStyle="#c6ff4a";x.beginPath();x.moveTo(0,ty);x.lineTo(w,ty);x.stroke();x.setLineDash([]);
+  const [x,w,h]=prep(c);x.clearRect(0,0,w,h);if(h<12)return;
+  if(!vals.length){x.fillStyle="#8aa4bf";x.font="12px Segoe UI";x.fillText("Needs 2+ blocks",6,h/2);return}
+  const max=Math.max(target*2,...vals),bw=(w-4)/vals.length;
+  vals.forEach((v,i)=>{const bh=Math.max(2,(h-6)*Math.min(v,max)/max);x.fillStyle=v>target*1.5?"#ffb84a":v<target/2?"#4cc3ff":"#3ff2c8";
+    x.fillRect(2+i*bw+1,h-bh-2,Math.max(1,bw-2),bh)});
+  const ty=h-2-(h-6)*target/max;x.setLineDash([4,4]);x.strokeStyle="#c6ff4a";x.beginPath();x.moveTo(0,ty);x.lineTo(w,ty);x.stroke();x.setLineDash([]);
 }
 
 /* ---------- render ---------- */
+function syncView(d){
+  const s=d.sync, info=d.chain&&d.chain.info;
+  if(!d.node||!s){setPill("Sync","–","", "Sync");$("kSync").textContent="–";$("kSyncSub").textContent="node offline";$("syncTag").textContent="offline";$("syncMsg").textContent="Node not running.";$("bSync").style.width="0";return}
+  const best=Math.max(s.best_peer_height,s.height), pct=best>0?100*s.height/best:100;
+  if(s.active){
+    const span=Math.max(1,s.target-s.start), done=Math.max(0,s.height-s.start), left=Math.max(0,s.target-s.height);
+    setPill("Sync",Math.floor(100*done/span)+"%","warn","Sync");
+    $("kSync").textContent=Math.floor(100*done/span)+"%";$("kSyncSub").textContent=fmt(s.rate,0)+" blocks/s";
+    $("syncTag").textContent="syncing";$("syncTag").className="tag fz";$("bSync").style.width=(100*done/span)+"%";
+    $("syncMsg").textContent=`${fmt(s.height)} / ${fmt(s.target)} · ${fmt(s.rate,0)} blk/s · ${s.rate>0?dur(left/s.rate)+" left":"…"} · ${s.verify_threads} check threads`;
+  }else if(s.behind>0){
+    setPill("Sync",s.behind+" behind","warn","Sync");$("kSync").textContent=s.behind+" behind";$("kSyncSub").textContent="catching up";
+    $("syncTag").textContent="behind";$("syncTag").className="tag fz";$("bSync").style.width=pct+"%";
+    $("syncMsg").textContent=`Height ${fmt(s.height)}, best peer ${fmt(s.best_peer_height)}${s.last?" · "+s.last:""}`;
+  }else{
+    const peers=info?info.peers.length:0;
+    setPill("Sync",peers?"in sync":"no peers",peers?"good":"warn","Sync");
+    $("kSync").textContent=peers?"In sync":"Alone";$("kSync").className="v "+(peers?"ok":"meh");
+    $("kSyncSub").textContent=s.last_done?"last sync "+dur(Date.now()/1000-s.last_done)+" ago":"up to date";
+    $("syncTag").textContent=peers?"in sync":"no peers";$("syncTag").className="tag";$("bSync").style.width="100%";
+    $("syncMsg").textContent=`Height ${fmt(s.height)} · batches of ${s.batch} · ${s.verify_threads} check threads${s.blocks?" · last: "+fmt(s.blocks)+" blocks at "+fmt(s.rate,0)+"/s":""}`;
+  }
+  if(s.active||s.behind>0)$("kSync").className="v meh";
+}
+function poolView(d){
+  const p=d.poolv||{}, box=$("poolBox"), onPool=d.mining&&d.pool;
+  if(!$("poolIn").matches(":focus")&&p.chosen!=null&&$("poolIn").dataset.set!=p.chosen){$("poolIn").value=p.chosen;$("poolIn").dataset.set=p.chosen}
+  if(!p.url||(!p.stats&&!p.error)){
+    setPill("Pool",onPool?"connecting":"solo",onPool?"warn":"","Pool");$("poolTag").textContent=onPool?"connecting":"solo";$("poolTag").className="tag";
+    box.innerHTML=`<div class="empty" style="white-space:normal">${onPool?"Connecting to the pool…":"Solo mining: you keep whole blocks. Switch to <b>Pool</b> in Mining control and type a pool address to get smaller, steadier payouts.<br><br>To host your own pool for other miners, run <b>POOL.bat</b>."}</div>`;return}
+  if(p.error){setPill("Pool","unreachable","bad","Pool");$("poolTag").textContent="unreachable";$("poolTag").className="tag bad";
+    box.innerHTML=`<div class="empty" style="white-space:normal"><span class="no">${esc(p.error)}</span><br>${esc(p.url)}<br><br>Check the address and that the pool PC is on.</div>`;return}
+  const s=p.stats, me=p.me||{}, alg=d.mining?d.algo:$("algo").value, tag=p.local&&!onPool?"your pool":onPool?"mining here":"chosen";
+  setPill("Pool",p.local&&!onPool?"hosting":onPool?"mining":"ready","good","Pool");$("poolTag").textContent=tag;$("poolTag").className="tag fz";
+  const mh=me.hashrate?me.hashrate.rx+me.hashrate.fizzy:0, ph=s.hashrate.rx+s.hashrate.fizzy;
+  box.innerHTML=`<div class="kv">
+    <div><label>Pool hashrate</label><b>${big(ph)} H/s</b></div><div><label>Miners</label><b>${s.miners} <span style="color:var(--dim);font-size:.8em">(${s.workers} PCs)</span></b></div><div><label>Pool height</label><b>${fmt(s.height)}</b></div>
+    <div><label>Your hashrate</label><b>${big(mh)} H/s</b></div><div><label>Your share</label><b>${me.share_pct!=null?fmt(me.share_pct,1)+"%":"–"}</b></div><div><label>Shares ok/bad/stale</label><b>${onPool?d.shares_ok+"/"+d.shares_bad+"/"+d.shares_stale:"–"}</b></div>
+    <div><label>Pending</label><b>${fmt(me.pending,4)}</b></div><div><label>Owed (≥${fmt(s.payout_min,2)} pays)</label><b class="ok">${fmt(me.owed,4)}</b></div><div><label>Paid to you</label><b>${fmt(me.paid,4)}</b></div>
+  </div>
+  <div class="msg" style="color:var(--dim);margin-top:4px">PPLNS ${s.pplns}x · fee ${s.fee}% · ${s.confirmations} confirmations · payouts ${s.payouts?'<span class="ok">on</span>':'<span class="no">off</span>'}${s.payout_note?" · "+esc(s.payout_note):""}</div>
+  <table style="table-layout:fixed;margin-top:2px"><thead><tr><th style="width:22%">Pool block</th><th style="width:22%">Status</th><th style="width:18%">Age</th><th>Found by</th></tr></thead><tbody>${
+    (s.blocks||[]).slice(0,6).map(b=>`<tr class="${b.finder==d.address?"mine":""}"><td>${b.height}</td><td class="${b.status=="confirmed"?"ok":b.status=="pending"?"meh":"no"}">${b.status}</td><td>${dur(Date.now()/1000-b.time)}</td><td class="mono">${b.finder==d.address?"you":short(b.finder)}</td></tr>`).join("")||`<tr><td colspan="4" class="empty">No pool blocks yet</td></tr>`}</tbody></table>`;
+}
 function render(d){
   D=d;const ch=d.chain, info=ch&&ch.info, sec=d.security||{};
   setPill("Node",d.node?"online":"offline",d.node?"good":"bad","Node");
   setPill("Miner",d.mining?d.phase:"stopped",d.mining?"good":"","Miner");
-  const wl={v2:["encrypted v2","good"],v1:["old encryption","warn"],none:["NO PASSWORD","bad"],missing:["none yet","warn"]}[sec.wallet]||["?",""];
+  const wl={v2:["encrypted","good"],v1:["old encryption","warn"],none:["NO PASSWORD","bad"],missing:["none yet","warn"]}[sec.wallet]||["?",""];
   setPill("Wallet",wl[0],wl[1],"Wallet");
   setPill("Int",sec.integrity?"verified":sec.integrity===false?"CHANGED":"…",sec.integrity?"good":sec.integrity===false?"bad":"","Files");
   setPill("Peers",info?String(info.peers.length):"–",info&&info.peers.length?"good":"warn","Peers");
+  $("netTag").textContent=(d.version?"v"+d.version+" · ":"")+(d.params.network||"")+" · dev "+d.params.dev_fee+"% · tx "+d.params.tx_fee+"%";
+  syncView(d);
 
   // KPIs
   const hp=d.hps||0; peak=Math.max(peak,hp);
   const chart=(d.chart||[]).map(p=>p[1]); const avg=chart.length?chart.reduce((a,b)=>a+b,0)/chart.length:0;
   $("kHps").textContent=big(hp);$("kAvg").textContent=big(avg);$("kPeak").textContent=big(peak);
   $("kBal").textContent=d.balance!=null?fmt(d.balance,4):"–";
-  $("kFound").textContent=d.found;$("kRej").textContent=d.rejected;
-  $("kAcc").textContent=d.found+d.rejected?Math.round(100*d.found/(d.found+d.rejected))+"%":"–";
+  const onPool=d.mining&&d.pool;
+  if(onPool){$("kFoundH").textContent="Pool shares";$("kFound").textContent=fmt(d.shares_ok);$("kFoundSub").textContent=`${d.shares_bad} bad · ${d.shares_stale} stale · ${d.found} blocks`}
+  else{$("kFoundH").textContent="Blocks found";$("kFound").textContent=d.found;$("kFoundSub").textContent=`${d.rejected} rejected · ${d.found+d.rejected?Math.round(100*d.found/(d.found+d.rejected))+"%":"–"} ok`}
   $("kHeight").textContent=info?fmt(info.height):"–";$("kGap").textContent=ch?dur(ch.avg_gap):"–";
   const algo=d.mining?d.algo:$("algo").value, diff=info?info.diffs[algo]:null;
-  const eta=hp>0&&diff?diff/hp:null;
-  $("kEta").textContent=dur(eta);$("kDay").textContent=eta?fmt(86400/eta*d.params.reward*(1-(d.params.dev_fee||0)/100),2):"–";
+  const eta=hp>0&&diff?diff/hp:null, net=1-(d.params.dev_fee||0)/100;
+  if(onPool){const ps=d.poolv&&d.poolv.stats, ph=ps?ps.hashrate[algo]:0;
+    $("kEtaH").textContent="Pool block every";$("kEta").textContent=ph>0&&diff?dur(diff/ph):"–";$("kEtaSub").textContent=ph?"pool "+big(ph)+" H/s":"waiting for shares"}
+  else{$("kEtaH").textContent="Time to block";$("kEta").textContent=dur(eta);$("kEtaSub").textContent="solo, at current speed"}
+  $("kDay").textContent=eta?fmt(86400/eta*d.params.reward*net,2):"–";$("kDaySub").textContent=onPool?"average, paid by pool":"average, solo";
+  $("kPeers").textContent=info?info.peers.length:"–";
 
-  $("netTag").textContent="FZY · "+(d.params.network||"")+(d.params.dev_fee?" · dev "+d.params.dev_fee+"%":"");
   // control
-  if(d.mining){$("algo").value=d.algo;$("algo").disabled=true;if(!calc.set){$("eA").value=d.algo;calc.set=1}}else $("algo").disabled=false;
+  if(d.mining){$("algo").value=d.algo;$("algo").disabled=true;setMode(d.pool?"pool":"solo",true);if(!calc.set){$("eA").value=d.algo;calc.set=1}}
+  else{$("algo").disabled=false;$("mSolo").disabled=$("mPool").disabled=false}
   $("phase").textContent=d.phase;$("bStart").disabled=d.mining;$("bStop").disabled=!d.mining;
+  const A=d.auto||{};if(document.activeElement!==$("aAuto"))$("aAuto").checked=!!A.autostart;if(document.activeElement!==$("aPool"))$("aPool").checked=!!A.host_pool;
+  const ps=d.poolv&&d.poolv.stats, mine=d.pool_hosted&&d.pool_hosted.up&&ps&&(d.poolv.local||/127\.0\.0\.1|localhost/.test(d.poolv.url||""));
+  $("unlockRow").style.display=mine?"block":"none";
+  if(mine){const on=!!ps.payouts;$("unlockRow").classList.toggle("on",on);$("lockIcon").textContent=on?"🔓":"🔒";
+    $("lockTitle").textContent=on?"Pool payouts: ON":"Pool payouts: LOCKED";$("lockTag").textContent=on?"paying miners":"off";$("lockTag").className="tag "+(on?"":"bad")}
+  if(!$("poolIn").value&&A.host_pool&&!$("poolIn").matches(":focus"))$("poolIn").placeholder="Empty = use my pool (this PC)";
+  $("modeMsg").textContent=d.mining?(d.pool?"Mining on "+d.pool:"Solo: whole blocks to your wallet"):MODE=="pool"?(($("poolIn").value||A.host_pool)?"Pool mode: press Start":"Type the pool address and press Save, or tick Host my pool"):"Solo: whole blocks to your wallet";
   OWN=d.owner_threads;$("thMax").textContent=d.cpus;$("thStdN").textContent=d.standard_threads;
   if(!thBusy)$("thNum").textContent=d.owner_threads;
-  $("thRun").textContent=d.mining?(d.threads||"starting")+" threads"+(d.threads&&d.threads!=d.owner_threads?" (switching to "+d.owner_threads+"…)":""):"not mining - "+d.owner_threads+" threads when you press Start";$("cpuInfo").textContent=d.cpus+" logical CPUs";$("speedmode").textContent=d.speedmode||"–";
-  $("uptime").textContent=dur(d.uptime);
+  $("thRun").textContent=d.mining?(d.threads||"starting")+" threads"+(d.threads&&d.threads!=d.owner_threads?" (→ "+d.owner_threads+")":""):"stopped · "+d.owner_threads+" on Start";
+  $("cpuInfo").textContent=d.cpus+" CPUs";$("speedmode").textContent=d.speedmode||"–";$("uptime").textContent=dur(d.uptime);
   if(d.cpu!=null){$("gCpu").textContent=d.cpu+"%";$("bCpu").style.width=d.cpu+"%"}
-  if(d.ram){const p=100*d.ram.used/d.ram.total;$("gRam").textContent=d.ram.used.toFixed(1)+" / "+d.ram.total.toFixed(1)+" GB";$("bRam").style.width=p+"%"}
+  if(d.ram){const p=100*d.ram.used/d.ram.total;$("gRam").textContent=d.ram.used.toFixed(1)+"/"+d.ram.total.toFixed(0)+" GB";$("bRam").style.width=p+"%"}
   line($("cHash"),chart,"#3ff2c8","rgba(63,242,200,.30)");
-  $("chartInfo").textContent=chart.length?chart.length+" samples":"";
+  $("chartInfo").textContent=chart.length?chart.length+" samples · "+(d.mining?(d.algo=="rx"?"RandomX":"FIZZYHASH"):"stopped"):"";
+  poolView(d);
 
   // blocks
   const now=Date.now()/1000;
   if(ch){
-    $("blocks").innerHTML=ch.blocks.slice(0,25).map(b=>`<tr class="${b.mine?"mine":""}"><td>${b.h}</td><td><span class="tag ${b.algo=="fizzy"?"fz":""}">${b.algo=="rx"?"RandomX":"FIZZY"}</span></td><td class="mono">${esc(b.hash.slice(0,14))}…</td><td>${dur(now-b.t)}</td><td>${b.tx}</td><td>${fmt(b.reward,2)}</td><td class="mono">${b.mine?"you":esc(b.to.slice(0,12))+"…"}</td></tr>`).join("")||`<tr><td colspan="7" class="empty">No blocks yet - start mining.</td></tr>`;
+    $("blocks").innerHTML=ch.blocks.slice(0,40).map(b=>`<tr class="${b.mine?"mine":""}" title="${esc(b.hash)}"><td>${b.h}</td><td><span class="tag ${b.algo=="fizzy"?"fz":""}">${b.algo=="rx"?"RX":"FIZZY"}</span></td><td>${dur(now-b.t)}</td><td>${b.tx}</td><td class="mono">${b.mine?"you":short(b.to)}</td></tr>`).join("")||`<tr><td colspan="5" class="empty">No blocks yet - start mining.</td></tr>`;
     bars($("cGap"),ch.gaps,d.params.block_time);$("target").textContent=dur(d.params.block_time);
     line($("cDiff"),ch.blocks.slice().reverse().map(b=>b.diff),"#c6ff4a","rgba(198,255,74,.22)");
     $("nSupply").textContent=big(ch.supply);$("nHalv").textContent=fmt(ch.next_halving)+" blk";
     $("bHalv").style.width=(100*(1-ch.next_halving/d.params.halving))+"%";
-    $("nDrx").textContent=big(info.diffs.rx);$("nDfz").textContent=big(info.diffs.fizzy);
+    $("nDrx").textContent=big(info.diffs.rx);$("nDfz").textContent=big(info.diffs.fizzy);$("nFees").textContent="dev "+d.params.dev_fee+"% · tx "+d.params.tx_fee+"%";
     $("mpCount").textContent=ch.mempool.length;
-    $("mempool").innerHTML=ch.mempool.map(t=>`<tr><td class="mono">${esc(t.from.slice(0,12))}… → ${esc(t.to.slice(0,12))}…</td><td style="text-align:right">${fmt(t.amount/1e8,4)}</td></tr>`).join("")||`<tr><td class="empty">Empty</td></tr>`;
-    $("mytx").innerHTML=ch.mytx.map(t=>`<tr><td>${t.h}</td><td>${t.kind=="coinbase"?"mined":t.kind=="devfee"?"dev fee":t.amount<0?"sent":"received"}</td><td class="${t.amount<0?"no":"ok"}">${t.amount>0?"+":""}${fmt(t.amount,4)}</td><td class="mono">${t.kind=="coinbase"?"block reward":t.kind=="devfee"?"developer share":esc((t.other||"").slice(0,16))+"…"}</td></tr>`).join("")||`<tr><td colspan="4" class="empty">Nothing yet</td></tr>`;
+    $("mempool").innerHTML=ch.mempool.map(t=>`<tr><td class="mono">${short(t.from)} → ${short(t.to)}</td><td style="text-align:right;width:30%">${fmt(t.amount/1e8,4)}</td></tr>`).join("")||`<tr><td class="empty">Empty</td></tr>`;
+    $("mytx").innerHTML=ch.mytx.map(t=>`<tr><td>${t.h}</td><td>${t.kind=="coinbase"?"mined":t.kind=="devfee"?"dev fee":t.amount<0?"sent":"received"}</td><td class="${t.amount<0?"no":"ok"}">${t.amount>0?"+":""}${fmt(t.amount,4)}</td><td class="mono">${t.kind=="coinbase"?"block reward":t.kind=="devfee"?"developer share":short(t.other)}</td></tr>`).join("")||`<tr><td colspan="4" class="empty">Nothing yet</td></tr>`;
     if(!$("eH").value&&hp)$("eH").value=Math.round(hp);
   }
-  // wallet + nonce
+  // wallet
   $("wAddr").textContent=d.address||"No wallet yet";
   $("wEnc").textContent=wl[0];$("wEnc").className="tag "+(wl[1]=="good"?"":"fz");
   $("sPw").style.display=sec.wallet=="none"?"none":"";
@@ -292,15 +422,14 @@ function render(d){
   // security
   $("secW").textContent=wl[0];$("secW").className=wl[1]=="good"?"ok":wl[1]=="bad"?"no":"meh";
   $("secC").textContent=sec.cipher||"–";$("secS").textContent=sec.sig||"–";$("secD").textContent=sec.domain||"–";
-  $("secI").textContent=sec.integrity?"verified":sec.integrity===false?"CHANGED - check VERIFY.bat":"checking…";
-  $("secI").className=sec.integrity?"ok":"no";$("secG").textContent=sec.signer||"not signed";
-  // log
+  $("secI").textContent=sec.integrity?"verified":sec.integrity===false?"CHANGED - run SIGN.bat / VERIFY.bat":"checking…";
+  $("secI").className=sec.integrity?"ok":"no";$("secG").textContent=sec.signer||"not signed";$("secV").textContent=d.version||"–";
   const L=$("log"),stick=L.scrollTop+L.clientHeight>=L.scrollHeight-20;L.textContent=(d.log||[]).join("\n");if(stick)L.scrollTop=L.scrollHeight;
   calc();
 }
 let nonceT=0;
 async function fetchNonce(a){if(Date.now()-nonceT<10000)return;nonceT=Date.now();
-  try{const r=await fetch("/api/search?q="+encodeURIComponent(a)).then(r=>r.json());if(r.data)$("kNonce").textContent=r.data.nonce}catch(e){}}
+  try{const r=await fetch("/api/search?q="+encodeURIComponent(a)).then(r=>r.json());if(r.data)$("kBalSub").textContent="nonce "+r.data.nonce+(r.data.pending_nonce>r.data.nonce?" · "+(r.data.pending_nonce-r.data.nonce)+" pending":"")}catch(e){}}
 function calc(){
   if(!D||!D.chain)return;const h=parseFloat($("eH").value),diff=D.chain.info.diffs[$("eA").value],R=D.params.reward;
   if(!(h>0)){["eBlk","eHr","eDay","eWk","eMo"].forEach(i=>$(i).textContent="–");return}
@@ -310,6 +439,18 @@ function calc(){
 async function tick(){try{render(await api("/api/full"))}catch(e){setPill("Node","dashboard offline","bad","Node")}}
 
 /* ---------- actions ---------- */
+function setMode(m,lock){MODE=m;try{localStorage.setItem("fzMode",m)}catch(e){}
+  $("mSolo").className=m=="solo"?"on":"";$("mPool").className=m=="pool"?"on":"";$("poolRow").style.display=m=="pool"?"flex":"none";
+  $("mSolo").disabled=$("mPool").disabled=!!lock}
+$("mSolo").onclick=()=>{setMode("solo");D&&render(D)};$("mPool").onclick=()=>{setMode("pool");D&&render(D)};
+$("aAuto").onchange=e=>api("/api/auto",{autostart:e.target.checked}).then(tick);
+$("aPool").onchange=e=>api("/api/auto",{host_pool:e.target.checked}).then(tick);
+$("bUnlock").onclick=async()=>{$("uMsg").textContent="Checking password…";const r=await api("/api/poolunlock",{password:$("uPw").value});$("uPw").value="";
+  $("uMsg").innerHTML=r.ok?'<span class="ok">Pool payouts are on.</span>':`<span class="no">Not unlocked: ${esc(r.msg||"wrong password")}</span>`;tick()};
+$("uPw").onkeydown=e=>{if(e.key=="Enter")$("bUnlock").click()};
+$("bPoolSave").onclick=async()=>{const r=await api("/api/pool",{url:$("poolIn").value.trim()});
+  $("modeMsg").innerHTML=r.ok?`<span class="ok">Pool saved${r.url?": "+esc(r.url):""}</span>`:`<span class="no">${esc(r.msg)}</span>`;if(r.ok){$("poolIn").value=r.url;$("poolIn").dataset.set=r.url}};
+$("poolIn").onkeydown=e=>{if(e.key=="Enter")$("bPoolSave").click()};
 let OWN=0,thBusy=0;
 async function setThreads(n){if(!D)return;n=Math.max(1,Math.min(D.cpus,Math.round(n)));thBusy=1;$("thNum").textContent=n;
   const r=await api("/api/threads",{threads:n});thBusy=0;if(r.ok){OWN=r.threads;tick()}}
@@ -317,10 +458,12 @@ $("thUp").onclick=()=>setThreads((+$("thNum").textContent||OWN)+1);
 $("thDown").onclick=()=>setThreads((+$("thNum").textContent||OWN)-1);
 $("thStd").onclick=()=>D&&setThreads(D.standard_threads);
 $("thIn").onkeydown=e=>{if(e.key=="Enter"&&+e.target.value){setThreads(+e.target.value);e.target.value=""}};
-$("bStart").onclick=()=>api("/api/start",{threads:0,algo:$("algo").value}).then(tick);
+$("bStart").onclick=async()=>{const r=await api("/api/start",{threads:0,algo:$("algo").value,mode:MODE});
+  if(r.ok===false)$("modeMsg").innerHTML=`<span class="no">${esc(r.msg)}</span>`;tick()};
 $("bStop").onclick=()=>api("/api/stop",{}).then(tick);
 $("bNode").onclick=()=>api("/api/node",{});
 $("bCopy").onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText($("wAddr").textContent);$("bCopy").textContent="Copied";setTimeout(()=>$("bCopy").textContent="Copy",1200)};
+$("sAmt").oninput=()=>{const u=Math.round(parseFloat($("sAmt").value)*1e8);$("sFee").textContent=u>0?"fee "+(Math.ceil(u*200/10000)/1e8).toFixed(4):"fee 2%"};
 $("bSend").onclick=async()=>{
   const to=$("sTo").value.trim(),amt=$("sAmt").value.trim();
   if(!to||!amt){$("sMsg").innerHTML='<span class="no">Enter an address and an amount.</span>';return}
@@ -336,33 +479,40 @@ $("bQ").onclick=async()=>{const r=await fetch("/api/search?q="+encodeURIComponen
   $("qOut").textContent=r.kind=="none"?"Nothing found.":JSON.stringify(r.data,null,1)};
 $("q").onkeydown=e=>{if(e.key=="Enter")$("bQ").click()};
 $("eH").oninput=calc;$("eA").onchange=calc;
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x==b));
+  document.querySelectorAll(".pane").forEach(p=>p.classList.toggle("on",p.id=="p-"+b.dataset.p));
+  if(b.dataset.p=="log"){const L=$("log");L.scrollTop=L.scrollHeight}});
+setMode(MODE);
 setInterval(()=>$("clock").textContent=new Date().toLocaleString(),1000);
 tick();setInterval(tick,2000);
+
 // ---- connected nodes, refreshed every 3 seconds
 let peerBusy=false;
-function ago(s){return s==null?"–":s<1?"just now":s<60?s.toFixed(0)+"s ago":dur(s)+" ago"}
+function ago(s){return s==null?"–":s<1?"now":s<60?s.toFixed(0)+"s ago":dur(s)+" ago"}
 function hdiff(h,me){if(h<0)return "–";const d=h-me;return fmt(h)+(d==0?" ✓":d>0?" (+"+d+")":" ("+d+")")}
 function nodeCell(e,me){
   const cls=e.connected?"":"lost",dir={out:"OUT",in:"IN",both:"BOTH"}[e.dir]||e.dir;
   return `<div class="ncell ${cls}"><div class="nt"><span class="ndot"></span>${e.connected?"Connected":"Not reachable"}${e.seed?' <span class="tag fz">seed</span>':''}<span class="tag" title="OUT = we connect to it, IN = it connects to us">${dir}</span></div>
   <div class="na" title="${esc(e.addr)}">${esc(e.addr)}</div>
-  <dl><dt>Height</dt><dd>${hdiff(e.height,me)}</dd><dt>Version</dt><dd>${esc(e.version||"–")}</dd>
-  <dt>Ping</dt><dd>${e.ping_ms!=null?e.ping_ms+" ms":"–"}</dd><dt>Last seen</dt><dd>${ago(e.seen)}</dd></dl></div>`}
+  <div class="nd"><span>h ${hdiff(e.height,me)}</span><span>v${esc(e.version||"–")}</span></div>
+  <div class="nd"><span>${e.ping_ms!=null?e.ping_ms+" ms":"–"}</span><span>${ago(e.seen)}</span></div></div>`}
 async function pollPeers(){
   if(peerBusy)return;peerBusy=true;
   try{
     const n=await fetch("/api/peers").then(r=>r.json());
-    if(n.error){$("peers").innerHTML=`<div class="empty">${esc(n.error)}</div>`;$("peerCount").textContent="";return}
+    if(n.error){$("peers").innerHTML=`<div class="empty">${esc(n.error)}</div>`;$("peerCount").textContent="";$("kPeersSub").textContent="–";return}
     const me=`<div class="ncell me"><div class="nt"><span class="ndot"></span>This node (you)<span class="tag">${n.public?"accepts peers":"local only"}</span></div>
       <div class="na">port ${n.port} · id ${esc(n.node_id.slice(0,8))}</div>
-      <dl><dt>Height</dt><dd>${fmt(n.height)}</dd><dt>Version</dt><dd>${esc(n.version)}</dd><dt>Connected</dt><dd>${n.connected} node${n.connected==1?"":"s"}</dd><dt>Refresh</dt><dd>every ${n.refresh}s</dd></dl></div>`;
-    $("peers").innerHTML=me+(n.peers.length?n.peers.map(e=>nodeCell(e,n.height)).join(""):`<div class="empty">No other nodes yet - this node is on its own.</div>`);
-    $("peerCount").textContent=n.connected+" connected";
-    $("peerUpd").textContent="· updated "+new Date().toLocaleTimeString();
+      <div class="nd"><span>h ${fmt(n.height)}</span><span>v${esc(n.version)}</span></div><div class="nd"><span>${n.connected} connected</span><span>every ${n.refresh}s</span></div></div>`;
+    $("peers").innerHTML=me+(n.peers.length?n.peers.map(e=>nodeCell(e,n.height)).join(""):`<div class="empty">No other nodes yet.</div>`);
+    $("peerCount").textContent=n.connected;$("kPeersSub").textContent=n.connected+" live · "+(n.public?"public":"local only");
+    $("peerUpd").textContent=new Date().toLocaleTimeString();
   }catch(e){$("peers").innerHTML=`<div class="empty">HQ offline</div>`}
   finally{peerBusy=false}
 }
-pollPeers();setInterval(pollPeers,3000);addEventListener("resize",()=>D&&render(D));
+pollPeers();setInterval(pollPeers,3000);
+let rz;addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(()=>D&&render(D),120)});
 
 /* ---------- fizz bubbles ---------- */
 (()=>{const c=$("bubbles"),x=c.getContext("2d");let B=[];

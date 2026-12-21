@@ -1,6 +1,6 @@
 @echo off
 call "%~dp0_env.bat"
-title FIZZY v14 - keep this window open while mining
+title FIZZY 2.1.0 - keep this window open (node, pool and miner run inside it)
 %PY% fizzy_verify.py
 if errorlevel 1 goto tampered
 %PY% fizzy_import.py

@@ -139,7 +139,7 @@ procs = []
 
 def start(port, peers=()):
     d = os.path.join(tmp, str(port))
-    args = [sys.executable, "fizzy_node.py", "--datadir", d, "--port", str(port)]
+    args = [sys.executable, "fizzy_node.py", "--datadir", d, "--port", str(port), "--no-seeds"]   # never the real network
     if peers:
         args += ["--peers"] + ["http://127.0.0.1:%d" % p for p in peers]
     procs.append(subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -196,7 +196,9 @@ try:
     check("miner paid 98% of 4 blocks + 2% tx fee, 5 sent",
           get(8661, "/balance/" + w1["address"])["balance_units"] == (4 * 49 - 5) * 10 ** 8)
     check("receiver got exactly 5 FZY", get(8661, "/balance/" + w2["address"])["balance_units"] == 5 * 10 ** 8)
-    check("dev share 2% of 4 blocks = 4 FZY", abs(get(8661, "/balance/" + DEV)["balance"] - 4) < 1e-6)
+    import params as P0
+    DEV_REAL = P0.DEV_ADDRESS if P0.NETWORK == "mainnet" else DEV     # mainnet ignores test overrides (fee law)
+    check("dev share 2% of 4 blocks = 4 FZY", abs(get(8661, "/balance/" + DEV_REAL)["balance"] - 4) < 1e-6)
     check("node reports dev fee 2%", get(8661, "/info")["dev_fee"] == 2.0)
     # a miner who strips the dev share out of the coinbase is rejected
     wk = get(8661, "/work?address=%s&algo=fizzy" % w1["address"])
@@ -224,6 +226,49 @@ try:
     post(8663, "/addpeer", {"peer": "http://127.0.0.1:8661"})
     check("node C reorgs to heavier chain",
           wait(lambda: get(8663, "/info")["tip"] == get(8661, "/info")["tip"] and get(8663, "/info")["height"] == 4))
+    # ---- 2.1 fast sync
+    import fizzy_node as N3
+    info = get(8661, "/info")
+    hs = get(8661, "/hashes?from=0&count=5000")
+    check("2.1 /hashes lists every block hash", len(hs) == info["height"] + 1 and hs[-1] == info["tip"])
+    check("2.1 /tip matches /info", get(8661, "/tip") == {"height": info["height"], "hash": info["tip"]})
+    blks = get(8661, "/blocks?from=1&count=500")
+    check("2.1 /blocks serves batches above 100", len(blks) == info["height"])
+    par, seq = N3.hash_blocks(blks), [N3._hash_of_block(b) for b in blks]
+    check("2.1 parallel proof-of-work check == one by one", par == seq and all(par))
+    N3.P.GENESIS_DIFF, N3.P.GENESIS_DIFF_RX = int(env["FIZZY_GENESIS_DIFF"]), int(env.get("FIZZY_GENESIS_DIFF_RX", N3.P.GENESIS_DIFF_RX))
+    c = N3.Chain(None)
+    n, err = c.submit_batch([dict(b) for b in blks])
+    check("2.1 batch apply rebuilds the same chain", n == len(blks) and not err and c.tip["hash"] == info["tip"])
+    badb = [dict(b) for b in blks]
+    hb = bytearray.fromhex(badb[-1]["header"]); hb[76] ^= 1; badb[-1]["header"] = bytes(hb).hex()
+    c2 = N3.Chain(None)
+    n2, err2 = c2.submit_batch(badb)
+    check("2.1 batch stops at a block with bad work", n2 == len(blks) - 1 and "work" in err2)
+    # ---- 2.1 pool: shares checked, block found by a pool miner pays the pool wallet, PPLNS credit to the miner
+    wp = W.new_wallet(os.path.join(tmp, "pool_wallet.json"))
+    pool = subprocess.Popen([sys.executable, "fizzy_pool.py", "--node", "http://127.0.0.1:8661", "--host", "127.0.0.1",
+                             "--port", "8664", "--wallet", os.path.join(tmp, "pool_wallet.json"),
+                             "--datadir", os.path.join(tmp, "pool_data")], env=env, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    procs.append(pool)
+    check("2.1 pool starts and follows the node", wait(lambda: get(8664, "/pool/tip")["height"] == get(8661, "/info")["height"]))
+    h0 = get(8661, "/info")["height"]
+    job = get(8664, "/pool/work?address=%s&algo=fizzy&worker=test" % w2["address"])
+    check("2.1 pool job has share + block targets", job.get("job_id") and int(job["target"], 16) >= int(job["block_target"], 16))
+    check("2.1 pool rejects an unknown job", not post(8664, "/pool/submit", dict(job_id="nope", nonce=1)).get("ok"))
+    subprocess.run([sys.executable, "fizzy_miner.py", "--pool", "http://127.0.0.1:8664", "--address", w2["address"],
+                    "--worker", "testpc", "--algo", "fizzy", "--threads", "1", "--blocks", "1", "--slice", "5"],
+                   env=env, stdout=subprocess.DEVNULL, timeout=180)
+    st = get(8664, "/pool/stats")
+    check("2.1 pool found a block, node accepted it", st["stats"]["blocks"] >= 1 and get(8661, "/info")["height"] > h0)
+    blk = get(8661, "/block/%d" % (h0 + 1))
+    check("2.1 pool block pays the pool wallet (2% dev share kept)",
+          blk["txs"][0]["to"] == wp["address"] and blk["txs"][0].get("dev_amount") == 10 ** 8)
+    me = get(8664, "/pool/miner/" + w2["address"])
+    check("2.1 PPLNS credit for the pool miner", me["pending"] > 0 and me["share_pct"] > 0)
+    old = post(8664, "/pool/submit", dict(job_id=job["job_id"], nonce=0))
+    check("2.1 share for an old block is stale", not old.get("ok"))
     # integrity check: a copy of the program with one changed file must fail
     import fizzy_verify as V
     if os.path.exists(V.MANIFEST):

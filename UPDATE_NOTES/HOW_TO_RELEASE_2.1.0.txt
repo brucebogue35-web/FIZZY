@@ -1,0 +1,12 @@
+FIZZY 2.1.0 is in its own folder, FIZZY-2.1.0. Your 1.0.4 folder is untouched. Nothing has been posted yet.
+
+To switch your PC to 2.1.0:
+1. Close FIZZY HQ / the miner / the node from the 1.0.4 folder (they use the same ports).
+2. Your wallet.json, chain data (fizzy_data), peers and thread setting were copied into this folder.
+3. Run SIGN.bat here and type your wallet password. This signs the 2.1.0 files with your key,
+   so VERIFY.bat and the HQ "Files" light show verified.
+4. Run START FIZZY.bat (or SEEDNODE.bat for the seed node).
+5. Optional pool: run FIREWALL.bat once (opens 8655), forward TCP 8655 on the router, then POOL.bat.
+
+To publish: ask Claude to "release FIZZY 2.1.0". Claude will push it to GitHub with GITHUB_RELEASE_2.1.0.md
+and post BITCOINTALK_UPDATE_2.1.0.txt on the ANN thread (topic 5603491).

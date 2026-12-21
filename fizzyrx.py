@@ -9,7 +9,6 @@ import params as P
 NATIVE = False
 _L = None
 _lock = threading.Lock()
-_light_vm = None
 _light_lock = threading.Lock()
 _fast = False
 
@@ -83,13 +82,24 @@ def scan(vm, hdr, start, count, target):
     return None
 
 
+_free_vms = []                             # light VMs not in use right now (reused, never leaked)
+
+
 def light_hash(hdr):
-    """Verification hash for the node (light mode, ~256 MiB, slower per hash)."""
-    global _light_vm
+    """Verification hash for the node (light mode, ~256 MiB cache shared by all VMs, slower per hash).
+    v2.1: a small pool of light VMs instead of one shared VM, so a syncing node or a pool checks many
+    RandomX hashes at once on several CPU threads. Each VM is reused, so short-lived threads do not leak memory."""
     with _light_lock:
-        if _light_vm is None:
+        vm = _free_vms.pop() if _free_vms else None
+        if vm is None:
             init(False)                    # no-op when already initialised
-            _light_vm = new_vm()
+            vm = _L.rx_vm_new(0)           # always a light VM here, even in a process that also has the dataset
+            if not vm:
+                raise RuntimeError("RandomX could not create a VM (out of memory?)")
+    try:
         out = ctypes.create_string_buffer(32)
-        _L.rx_hash(_light_vm, hdr, len(hdr), out)
+        _L.rx_hash(vm, hdr, len(hdr), out)
         return out.raw
+    finally:
+        with _light_lock:
+            _free_vms.append(vm)

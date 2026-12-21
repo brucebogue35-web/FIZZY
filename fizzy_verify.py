@@ -17,13 +17,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MANIFEST = os.path.join(HERE, "MANIFEST.sha256")
 SIGFILE = os.path.join(HERE, "MANIFEST.sig")
 EXTS = (".py", ".c", ".cpp", ".sh", ".dll", ".so", ".html", ".bat", ".txt", ".md")
-SKIP = {"MANIFEST.sha256", "MANIFEST.sig", "peers.txt", "node.txt", "node.log"}
+SKIP = {"MANIFEST.sha256", "MANIFEST.sig", "peers.txt", "node.txt", "node.log", "pool.txt", "mine_pool.txt"}
 
 
 def program_files():
     out = []
     for root, dirs, files in os.walk(HERE):
-        dirs[:] = [d for d in dirs if d not in ("__pycache__", "LAUNCH_DOCS", "FIZZY_release")
+        dirs[:] = [d for d in dirs if d not in ("__pycache__", "LAUNCH_DOCS", "FIZZY_release", "pool_data")
                    and not d.startswith((".", "fizzy_data"))]
         for f in files:
             rel = os.path.relpath(os.path.join(root, f), HERE).replace("\\", "/")

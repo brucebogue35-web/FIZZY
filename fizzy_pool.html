@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FIZZY Pool</title>
+<style>
+:root{--bg:#07111f;--panel:rgba(16,32,54,.78);--line:rgba(120,200,255,.14);--ink:#e8f4ff;--dim:#8aa4bf;--fizz:#3ff2c8;--lime:#c6ff4a;--soda:#4cc3ff;--warn:#ffb84a;--bad:#ff5c7a;--g:10px}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(1100px 650px at 80% -10%,#123a5e 0%,transparent 60%),radial-gradient(900px 600px at -10% 110%,#0c3b3a 0%,transparent 55%),var(--bg);color:var(--ink);font:13px/1.4 "Segoe UI",system-ui,sans-serif}
+.app{height:100vh;display:grid;grid-template-rows:auto auto minmax(0,1fr);gap:var(--g);padding:var(--g) 14px}
+header{display:flex;align-items:center;gap:14px}
+.logo{font-weight:800;font-size:22px}.logo b{background:linear-gradient(90deg,var(--fizz),var(--lime));-webkit-background-clip:text;background-clip:text;color:transparent}
+.logo small{font-size:11px;color:var(--dim);margin-left:6px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-width:0;min-height:0}
+h2{margin:0 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:1.1px;color:var(--dim)}
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--g)}
+.v{font-size:21px;font-weight:750;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{color:var(--dim);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:var(--g);min-height:0}
+.main>.card{display:flex;flex-direction:column;overflow:hidden}
+.fill{flex:1;min-height:0;overflow:auto}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th{text-align:left;color:var(--dim);font-size:10.5px;text-transform:uppercase;letter-spacing:.7px;padding:4px 5px;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(14,28,48,.97)}
+td{padding:4px 5px;border-bottom:1px solid rgba(255,255,255,.04);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.mono{font-family:Consolas,monospace;font-size:12px}
+.ok{color:var(--fizz)}.meh{color:var(--warn)}.no{color:var(--bad)}
+code{background:rgba(0,0,0,.35);padding:2px 6px;border-radius:6px;font-family:Consolas,monospace;color:var(--lime)}
+input{background:rgba(0,0,0,.28);border:1px solid var(--line);color:var(--ink);border-radius:7px;padding:6px 8px;font:inherit;width:100%}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin-top:8px}.kv b{display:block;font-size:16px}
+ol{margin:4px 0 0;padding-left:18px}li{margin:3px 0}
+@media (max-width:900px){html,body{overflow:auto}.app{height:auto}.kpis{grid-template-columns:repeat(2,1fr)}.main{grid-template-columns:1fr}.main>.card{min-height:300px}}
+</style>
+</head>
+<body>
+<div class="app">
+<header><div class="logo"><b>FIZZY</b> Pool<small id="tag">FZY</small></div><div style="flex:1"></div><div class="sub" id="upd"></div></header>
+<div class="kpis">
+  <div class="card"><h2>Pool hashrate</h2><div class="v" id="kH">–</div><div class="sub" id="kHs">–</div></div>
+  <div class="card"><h2>Miners</h2><div class="v" id="kM">–</div><div class="sub" id="kMs">–</div></div>
+  <div class="card"><h2>Chain height</h2><div class="v" id="kHt">–</div><div class="sub" id="kD">–</div></div>
+  <div class="card"><h2>Blocks found</h2><div class="v" id="kB">–</div><div class="sub" id="kBs">–</div></div>
+  <div class="card"><h2>Paid to miners</h2><div class="v" id="kP">–</div><div class="sub" id="kPs">–</div></div>
+  <div class="card"><h2>Pool fee</h2><div class="v" id="kF">–</div><div class="sub" id="kFs">–</div></div>
+</div>
+<div class="main">
+  <div class="card"><h2>Join this pool</h2>
+    <ol>
+      <li>Download FIZZY from GitHub (brucebogue35-web/FIZZY) and run <b>SETUP.bat</b>.</li>
+      <li>Open <b>START FIZZY.bat</b> → in FIZZY HQ choose <b>Pool</b>, paste <code id="url"></code>, press Save, then Start.</li>
+      <li>Or run <b>MINE.bat</b> and type the same pool address.</li>
+    </ol>
+    <div class="sub" style="white-space:normal;margin-top:6px" id="rules"></div>
+    <h2 style="margin-top:12px">Your stats</h2>
+    <input id="addr" placeholder="Your FZY address">
+    <div class="kv" id="me"><div class="sub">Type your address to see your hashrate, balance and payouts.</div></div>
+    <div class="fill" style="margin-top:6px"><table><tbody id="mePay"></tbody></table></div>
+  </div>
+  <div class="card"><h2>Pool blocks</h2><div class="fill"><table><thead><tr><th style="width:18%">Height</th><th style="width:16%">Algo</th><th style="width:20%">Status</th><th style="width:16%">Age</th><th>Found by</th></tr></thead><tbody id="blocks"></tbody></table></div></div>
+  <div class="card"><h2>Recent payouts</h2><div class="fill"><table><thead><tr><th style="width:18%">Age</th><th style="width:30%">Amount</th><th>To</th></tr></thead><tbody id="pays"></tbody></table></div></div>
+</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const fmt=(n,d=0)=>n==null||isNaN(n)?"–":Number(n).toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:d});
+const big=n=>n>=1e6?fmt(n/1e6,2)+"M":n>=1e3?fmt(n/1e3,1)+"k":fmt(n,0);
+const dur=s=>{s=Math.max(0,s);return s<90?Math.round(s)+"s":s<5400?Math.round(s/60)+"m":s<172800?(s/3600).toFixed(1)+"h":(s/86400).toFixed(1)+"d"};
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const short=a=>a?esc(a.slice(0,12))+"…"+esc(a.slice(-4)):"–";
+$("url").textContent=location.origin;
+try{$("addr").value=localStorage.getItem("fzPoolAddr")||""}catch(e){}
+async function tick(){
+  try{
+    const s=await fetch("/pool/stats").then(r=>r.json()),now=Date.now()/1000;
+    $("tag").textContent="v"+s.version+" · "+s.network;
+    $("kH").textContent=big(s.hashrate.rx+s.hashrate.fizzy)+" H/s";$("kHs").textContent="RandomX "+big(s.hashrate.rx)+" · FIZZYHASH "+big(s.hashrate.fizzy);
+    $("kM").textContent=s.miners;$("kMs").textContent=s.workers+" computers";
+    $("kHt").textContent=fmt(s.height);$("kD").textContent="diff RX "+big((s.diffs||{}).rx||0)+" · FZ "+big((s.diffs||{}).fizzy||0);
+    $("kB").textContent=fmt(s.stats.blocks);$("kBs").textContent=s.stats.orphaned+" orphaned · "+fmt(s.stats.shares)+" shares";
+    $("kP").textContent=fmt(s.paid,2)+" FZY";$("kPs").textContent=fmt(s.owed,2)+" owed · "+fmt(s.pending,2)+" pending";
+    $("kF").textContent=s.fee+"%";$("kFs").textContent="payout from "+s.payout_min+" FZY";
+    $("rules").innerHTML=`PPLNS ${s.pplns}x block difficulty · credits after ${s.confirmations} confirmations · network fees are law: dev ${s.dev_fee}% of block reward, tx ${s.tx_fee}% per payout · payouts ${s.payouts?'<span class="ok">on</span>':'<span class="no">paused</span>'}`;
+    $("blocks").innerHTML=s.blocks.map(b=>`<tr><td>${b.height}</td><td>${b.algo=="rx"?"RX":"FIZZY"}</td><td class="${b.status=="confirmed"?"ok":b.status=="pending"?"meh":"no"}">${b.status}</td><td>${dur(now-b.time)}</td><td class="mono">${short(b.finder)}</td></tr>`).join("")||`<tr><td colspan="5" class="sub">No blocks yet</td></tr>`;
+    $("pays").innerHTML=s.payments.map(p=>`<tr><td>${dur(now-p.time)}</td><td>${fmt(p.amount/1e8,4)}</td><td class="mono">${short(p.to)}</td></tr>`).join("")||`<tr><td colspan="3" class="sub">No payouts yet</td></tr>`;
+    $("upd").textContent="updated "+new Date().toLocaleTimeString();
+    const a=$("addr").value.trim();
+    if(/^FZY[0-9a-f]{40}$/.test(a)){try{localStorage.setItem("fzPoolAddr",a)}catch(e){}
+      const m=await fetch("/pool/miner/"+a).then(r=>r.json());
+      $("me").innerHTML=`<div><span class="sub">Hashrate</span><b>${big(m.hashrate.rx+m.hashrate.fizzy)} H/s</b></div><div><span class="sub">Share of pool</span><b>${fmt(m.share_pct,1)}%</b></div>
+        <div><span class="sub">Pending</span><b>${fmt(m.pending,4)}</b></div><div><span class="sub">Owed</span><b class="ok">${fmt(m.owed,4)}</b></div>
+        <div><span class="sub">Paid</span><b>${fmt(m.paid,4)}</b></div><div><span class="sub">Computers</span><b>${m.workers.filter(w=>w.online).length} online</b></div>`;
+      $("mePay").innerHTML=m.payments.map(p=>`<tr><td>${dur(now-p.time)} ago</td><td>${fmt(p.amount/1e8,4)} FZY</td></tr>`).join("");
+    }
+  }catch(e){$("upd").textContent="pool offline"}
+}
+$("addr").oninput=tick;tick();setInterval(tick,5000);
+</script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+[b][size=14pt]FIZZY (FZY) 2.1.0 released - pool mining, faster sync, one-screen HQ[/size][/b]
+
+[b]Pool mining[/b]
+[list]
+[li]Run your own pool with POOL.bat (port 8655). Shares are checked with the real hash, PPLNS payouts after 10 confirmations, automatic payouts from 1 FZY. The network's 2% tx fee comes out of each payout, pool fee 0% by default.[/li]
+[li]Miners: FIZZY HQ has a Solo / Pool switch, and MINE.bat asks for a pool address. The pool's web page shows your hashrate, balance and payouts.[/li]
+[/list]
+
+[b]Faster syncing[/b]
+[list]
+[li]500-block batches, next batch downloads while the current one is checked, proof-of-work checked on several CPU threads at once.[/li]
+[li]Reorgs find the fork point in one request. Miners and pools drop stale work within a second of a new block.[/li]
+[/list]
+
+[b]FIZZY HQ[/b]: rebuilt to fit one screen, with sync progress and a pool panel.
+
+Consensus, genesis and the fixed 2% dev fee / 2% transaction fee are [b]unchanged[/b]. Works with 1.0.x nodes. Coins and wallets are safe.
+
+Download: GITHUB_LINK_HERE
+Signed by FZYe3881b72f7d8de5023518f16eb5d0f1ac69aeaeb (run VERIFY.bat)
