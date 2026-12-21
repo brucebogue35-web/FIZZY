@@ -60,9 +60,10 @@ def ensure_node():
     # The starting difficulty is part of the genesis block: it comes from params.py and is the same on every computer.
     S["phase"] = "starting node"
     peers = open("peers.txt").read().split() if os.path.exists("peers.txt") else []
-    cmd = [sys.executable, "-u", "fizzy_node.py", "--parent", str(os.getpid())]
+    # always listen on all interfaces so other FIZZY nodes can connect in (seeds are added by the node itself)
+    cmd = [sys.executable, "-u", "fizzy_node.py", "--parent", str(os.getpid()), "--host", "0.0.0.0"]
     if peers:
-        cmd += ["--host", "0.0.0.0", "--peers"] + peers
+        cmd += ["--peers"] + peers
     S["node_proc"] = subprocess.Popen(cmd, cwd=HERE, creationflags=FLAGS, stdout=open("node.log", "ab"),
                                       stderr=subprocess.STDOUT)
     for _ in range(40):

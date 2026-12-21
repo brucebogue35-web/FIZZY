@@ -2,11 +2,14 @@
 v12 security: transaction signatures are bound to the FIZZY chain (cannot be replayed on another coin
 or test network), request bodies are size-limited, and peers must be plain http(s) URLs.
 v13 (launch): built-in developer share of the block subsidy, median-time-past timestamps (stops
-difficulty cheating), per-IP rate limiting, fork-point reorgs, seed nodes, fast trusted startup."""
+difficulty cheating), per-IP rate limiting, fork-point reorgs, seed nodes, fast trusted startup.
+v14.1 (network): nodes find each other. Handshake (/hello) with call-back check, peer exchange (/peers),
+same-genesis + self-connection checks, parallel peer probing, dead peers dropped, always listens for peers."""
 import argparse
 import hashlib
 import json
 import os
+import random
 import struct
 import threading
 import time
@@ -366,8 +369,8 @@ def full_replay(chain, peer):
     return False
 
 
-def sync_from(chain, peer):
-    info = http_json(peer + "/info")
+def sync_from(chain, peer, info=None):
+    info = info or http_json(peer + "/info")
     if info.get("work", 0) <= chain.work:
         return
     while chain.work < info["work"]:
@@ -380,43 +383,226 @@ def sync_from(chain, peer):
         full_replay(chain, peer)
 
 
+NET_VERSION = "1.1"
+MAX_PEERS = 64           # peers a node keeps
+PEX_INTERVAL = 60        # seconds between asking peers for their peer lists
+DROP_AFTER = 6           # failed contacts in a row before a discovered peer is forgotten (seeds are never forgotten)
+PROBE_TIMEOUT = 5
+
+
+def norm_url(url):
+    url = str(url).strip().rstrip("/")
+    if not url.startswith(("http://", "https://")) or len(url) > 200 or any(c in url for c in " \r\n\t"):
+        return None
+    return url
+
+
 class Node:
-    def __init__(self, datadir, peers):
+    def __init__(self, datadir, peers, port=P.RPC_PORT, public=False):
         self.chain = Chain(datadir)
-        self.peerfile = os.path.join(datadir, "peers.json")
-        self.peers = set(peers)
-        if os.path.exists(self.peerfile):
-            self.peers |= set(json.load(open(self.peerfile)))
+        self.genesis = self.chain.blocks[0]["hash"]
+        self.node_id = "%016x" % random.getrandbits(64)     # new each start; spots connections to ourselves
+        self.port, self.public = port, public
+        self.lock = threading.Lock()
+        self.fixed = {u for u in map(norm_url, peers) if u}  # seeds + peers the owner typed: never forgotten
+        self.peers = {}                                     # url -> {"ok": bool, "fails": int, "height": int}
+        self.selfurls, self.trying = set(), set()
+        self.peerfile = os.path.join(datadir, "peers.json") if datadir else None
+        saved = []
+        if self.peerfile and os.path.exists(self.peerfile):
+            try:
+                saved = json.load(open(self.peerfile))
+            except Exception:
+                saved = []
+        for u in list(self.fixed) + [norm_url(x) for x in saved if isinstance(x, str)]:
+            if u and len(self.peers) < MAX_PEERS:
+                self.peers.setdefault(u, dict(ok=False, fails=0, height=-1))
         self.wake = threading.Event()
+        self.last_pex = 0
+
+    # ----- peer bookkeeping
+    def good_peers(self):
+        with self.lock:
+            return sorted(u for u, st in self.peers.items() if st["ok"])
+
+    def all_peers(self):
+        with self.lock:
+            return list(self.peers)
+
+    def save_peers(self):
+        if not self.peerfile:
+            return
+        try:
+            with self.lock:
+                keep = sorted(u for u, st in self.peers.items() if st["ok"] or u in self.fixed)
+            json.dump(keep, open(self.peerfile, "w"))
+        except Exception:
+            pass
+
+    def check_peer(self, url):
+        """Contact a peer. Returns its /info if it is a FIZZY node on our exact chain and not ourselves, else None."""
+        info = http_json(url + "/info", timeout=PROBE_TIMEOUT)
+        if info.get("name") != P.NAME or info.get("network") != P.NETWORK:
+            raise ValueError("not a FIZZY %s node" % P.NETWORK)
+        if info.get("node_id") == self.node_id:
+            raise LookupError("self")
+        g = info.get("genesis") or http_json(url + "/block/0", timeout=PROBE_TIMEOUT).get("hash")   # older nodes
+        if g != self.genesis:
+            raise ValueError("different genesis block (other chain)")
+        return info
+
+    def hello(self, url):
+        """Tell a peer we exist so it can connect back to us (only when we accept connections)."""
+        if self.public:
+            try:
+                http_json(url + "/hello", dict(port=self.port, node_id=self.node_id, genesis=self.genesis),
+                          timeout=PROBE_TIMEOUT)
+            except Exception:
+                pass
+
+    def probe(self, url):
+        """Check one peer, update its state, return its info or None."""
+        try:
+            info = self.check_peer(url)
+        except LookupError:
+            with self.lock:
+                self.peers.pop(url, None)
+                self.selfurls.add(url)
+                self.fixed.discard(url)
+            print("peer %s is this node itself - skipped" % url, flush=True)
+            return None
+        except Exception as e:
+            with self.lock:
+                st = self.peers.get(url)
+                if st is None:
+                    return None
+                was_ok = st["ok"]
+                st["ok"], st["fails"] = False, st["fails"] + 1
+                drop = url not in self.fixed and (st["fails"] >= DROP_AFTER or isinstance(e, ValueError))
+                if drop:
+                    del self.peers[url]
+            if was_ok or drop:
+                print("peer %s %s (%s)" % (url, "dropped" if drop else "lost", str(e)[:80]), flush=True)
+            if drop:
+                self.save_peers()
+            return None
+        with self.lock:
+            st = self.peers.get(url)
+            if st is None:
+                return None
+            new = not st["ok"]
+            st.update(ok=True, fails=0, height=info.get("height", -1))
+        if new:
+            print("connected to peer %s (height %s)" % (url, info.get("height")), flush=True)
+            self.save_peers()
+            self.hello(url)
+        return info
+
+    def try_add(self, url, manual=False):
+        """Check a new peer address and keep it if it is a working FIZZY node on our chain."""
+        url = norm_url(url)
+        if not url:
+            return False
+        with self.lock:
+            if url in self.selfurls or url in self.trying:
+                return False
+            if url in self.peers:
+                if manual:
+                    self.fixed.add(url)
+                return True
+            if len(self.peers) >= MAX_PEERS:
+                return False
+            self.trying.add(url)
+        try:
+            try:
+                self.check_peer(url)
+            except LookupError:
+                with self.lock:
+                    self.selfurls.add(url)
+                return False
+            except Exception:
+                if not manual:
+                    return False
+            with self.lock:
+                self.peers.setdefault(url, dict(ok=False, fails=0, height=-1))
+                if manual:
+                    self.fixed.add(url)
+            self.probe(url)
+            self.wake.set()
+            return True
+        finally:
+            with self.lock:
+                self.trying.discard(url)
 
     def add_peer(self, url):
-        url = url.strip().rstrip("/")
-        if not url.startswith(("http://", "https://")) or len(url) > 200 or any(c in url for c in " \r\n\t") \
-                or len(self.peers) >= 32:
+        return self.try_add(url, manual=True)
+
+    def on_hello(self, ip, body):
+        """A node says hello: build its address from the IP it connected from + the port it listens on,
+        then call it back to prove it is reachable and on our chain before keeping it."""
+        try:
+            port = int(body.get("port", 0))
+        except (TypeError, ValueError):
             return False
-        self.peers.add(url)
-        json.dump(sorted(self.peers), open(self.peerfile, "w"))
-        self.wake.set()
+        if not 0 < port < 65536 or body.get("node_id") == self.node_id or body.get("genesis") not in (None, self.genesis):
+            return False
+        if ip.startswith("::ffff:"):
+            ip = ip[7:]
+        if ip in ("127.0.0.1", "::1", "localhost") or ip.startswith("127."):
+            return False
+        url = "http://%s:%d" % (("[%s]" % ip) if ":" in ip else ip, port)
+        threading.Thread(target=self.try_add, args=(url,), daemon=True).start()
         return True
+
+    def peer_exchange(self):
+        """Ask working peers who they know, and try those nodes."""
+        found = set()
+        for p in self.good_peers():
+            try:
+                lst = http_json(p + "/peers", timeout=PROBE_TIMEOUT).get("peers", [])
+                found |= {u for u in map(norm_url, lst[:MAX_PEERS]) if u}
+            except Exception:
+                pass
+        known = set(self.all_peers()) | self.selfurls
+        for u in list(found - known)[:16]:
+            threading.Thread(target=self.try_add, args=(u,), daemon=True).start()
 
     def broadcast(self, path, obj):
         def post(p):
             try:
-                http_json(p + path, obj)
+                http_json(p + path, obj, timeout=PROBE_TIMEOUT)
             except Exception:
                 pass
-        for p in list(self.peers):
+        for p in self.good_peers():
             threading.Thread(target=post, args=(p,), daemon=True).start()
 
     def sync_loop(self):
+        first = True
         while True:
-            self.wake.wait(P.SYNC_INTERVAL)
+            if not first:
+                self.wake.wait(P.SYNC_INTERVAL)
+            first = False
             self.wake.clear()
-            for p in list(self.peers):
+            # contact every peer at once, so a dead one never holds up the rest
+            results, threads = {}, []
+            for u in self.all_peers():
+                t = threading.Thread(target=lambda u=u: results.__setitem__(u, self.probe(u)), daemon=True)
+                t.start()
+                threads.append(t)
+            for t in threads:
+                t.join(PROBE_TIMEOUT * 3)
+            ahead = sorted(((i.get("work", 0), u, i) for u, i in list(results.items()) if i),
+                           key=lambda x: -x[0])
+            for work, u, info in ahead:
+                if work <= self.chain.work:
+                    break
                 try:
-                    sync_from(self.chain, p)
+                    sync_from(self.chain, u, info)
                 except Exception:
                     pass
+            if time.time() - self.last_pex > PEX_INTERVAL:
+                self.last_pex = time.time()
+                threading.Thread(target=self.peer_exchange, daemon=True).start()
 
 
 class RateLimiter:
@@ -491,7 +677,8 @@ def make_handler(node):
                                 dev_address=P.DEV_ADDRESS, height=t["height"], tip=t["hash"], work=chain.work,
                                 diff=unpack_header(bytes.fromhex(t["header"]))["diff"],
                                 diffs={"fizzy": chain.next_diff(1), "rx": chain.next_diff(2)},
-                                mempool=len(chain.mempool), peers=sorted(node.peers)))
+                                mempool=len(chain.mempool), peers=node.good_peers(), genesis=node.genesis,
+                                node_id=node.node_id, version=NET_VERSION))
             elif path == "/work":
                 if not valid_address(q.get("address", "")):
                     return self._send(dict(error="bad address"), 400)
@@ -515,7 +702,7 @@ def make_handler(node):
             elif path == "/mempool":
                 self._send(list(chain.mempool.values()))
             elif path == "/peers":
-                self._send(dict(peers=sorted(node.peers)))
+                self._send(dict(peers=node.good_peers()))
             else:
                 self._send(dict(error="unknown"), 404)
 
@@ -539,10 +726,13 @@ def make_handler(node):
                 if ok:
                     node.broadcast("/tx", body)
                 self._send(dict(ok=ok, msg=msg), 200 if ok else 400)
+            elif self.path == "/hello":
+                ok = node.on_hello(self.client_address[0], body if isinstance(body, dict) else {})
+                self._send(dict(ok=ok, node_id=node.node_id, genesis=node.genesis))
             elif self.path == "/addpeer":
                 if self.client_address[0] not in ("127.0.0.1", "::1"):
                     return self._send(dict(error="local only"), 403)
-                ok = node.add_peer(str(body.get("peer", "")))
+                ok = node.add_peer(str(body.get("peer", ""))) if isinstance(body, dict) else False
                 self._send(dict(ok=ok), 200 if ok else 400)
             else:
                 self._send(dict(error="unknown"), 404)
@@ -572,12 +762,25 @@ def main():
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
         except Exception:
             pass
-    node = Node(a.datadir, a.peers)
+    node = Node(a.datadir, a.peers, a.port, public=a.host not in ("127.0.0.1", "localhost"))
+    server, warned = None, False
+    while server is None:                      # another FIZZY node (e.g. HQ's) already has the port: wait for it
+        try:
+            server = ThreadingHTTPServer((a.host, a.port), make_handler(node))
+        except OSError:
+            if not warned:
+                print("Port %d is already in use - another FIZZY node is running on this PC. "
+                      "Waiting; this node takes over when that one stops." % a.port, flush=True)
+                warned = True
+            time.sleep(10)
     threading.Thread(target=node.sync_loop, daemon=True).start()
-    print("FIZZY %s node: height %d, %d peers, listening on %s:%d" % (P.NETWORK, node.chain.height(), len(node.peers), a.host, a.port))
+    print("FIZZY %s node: height %d, %d known peers, listening on %s:%d" % (P.NETWORK, node.chain.height(),
+                                                                           len(node.all_peers()), a.host, a.port), flush=True)
+    if not node.public:
+        print("Local-only mode: other nodes cannot connect in. Use --host 0.0.0.0 to accept peers.", flush=True)
     if P.DEV_ADDRESS:
-        print("Developer share: %.2f%% of each block subsidy to %s" % (P.DEV_FEE_BP / 100, P.DEV_ADDRESS))
-    ThreadingHTTPServer((a.host, a.port), make_handler(node)).serve_forever()
+        print("Developer share: %.2f%% of each block subsidy to %s" % (P.DEV_FEE_BP / 100, P.DEV_ADDRESS), flush=True)
+    server.serve_forever()
 
 
 if __name__ == "__main__":
