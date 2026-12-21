@@ -131,26 +131,32 @@ def _max_power_plan():
 
 
 def boost_priority():
-    """Max speed: high process priority, no sleep, and (Windows 11) opt out of power/efficiency throttling."""
+    """Max speed: no sleep, max power plan, and (Windows 11) opt out of power/efficiency throttling.
+    v14.1: handles are now passed as real 64-bit HANDLEs. Before, Windows rejected these calls without any error,
+    so a miner started hidden by FIZZY HQ was power-throttled and only about 4 of its threads did any work."""
     try:
         if os.name == "nt":
             import ctypes
             from ctypes import wintypes
             k = ctypes.windll.kernel32
             k.GetCurrentProcess.restype = wintypes.HANDLE
+            k.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            k.SetThreadExecutionState.argtypes = [wintypes.DWORD]
+            k.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
             h = k.GetCurrentProcess()
-            k.SetPriorityClass(h, 0x80)                 # HIGH_PRIORITY_CLASS
-            k.SetThreadExecutionState(0x80000001)       # ES_CONTINUOUS | ES_SYSTEM_REQUIRED: no sleep while mining
+            # Normal priority on purpose: at HIGH, 14 busy threads starve FIZZY HQ and the node (tested 21 Dec 2026).
+            k.SetThreadExecutionState(0x80000001)                 # ES_CONTINUOUS | ES_SYSTEM_REQUIRED: no sleep while mining
 
             class THROTTLE(ctypes.Structure):
                 _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG), ("StateMask", wintypes.ULONG)]
             _max_power_plan()
-            st = THROTTLE(1, 1, 0)                      # EXECUTION_SPEED throttling forced OFF
-            k.SetProcessInformation(h, 4, ctypes.byref(st), ctypes.sizeof(st))   # ProcessPowerThrottling
+            st = THROTTLE(1, 1 | 4, 0)                            # EXECUTION_SPEED + timer throttling forced OFF
+            ok_thr = k.SetProcessInformation(h, 4, ctypes.byref(st), ctypes.sizeof(st))   # ProcessPowerThrottling
+            print("Max speed: power throttling off %s" % ("yes" if ok_thr else "FAILED"), flush=True)
         else:
             os.nice(-5)
-    except Exception:
-        pass
+    except Exception as e:
+        print("Max speed setup problem:", e, flush=True)
 
 
 def standard_threads(ncpu):

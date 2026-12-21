@@ -54,6 +54,8 @@ def layout():
 
 
 def pin(cpu):
+    """Pin the calling thread to one CPU (normal priority, so HQ and the node stay responsive), with Windows power throttling off for it.
+    v14.1: handles passed as real 64-bit HANDLEs (the priority call used to fail without any error)."""
     try:
         if sys.platform == "win32":
             from ctypes import wintypes
@@ -61,9 +63,14 @@ def pin(cpu):
             k.GetCurrentThread.restype = wintypes.HANDLE
             k.SetThreadAffinityMask.argtypes = [wintypes.HANDLE, ctypes.c_size_t]
             k.SetThreadAffinityMask.restype = ctypes.c_size_t
+            k.SetThreadInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
             t = k.GetCurrentThread()
-            k.SetThreadPriority(t, 2)
             k.SetThreadAffinityMask(t, 1 << cpu)
+
+            class THROTTLE(ctypes.Structure):
+                _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG), ("StateMask", wintypes.ULONG)]
+            st = THROTTLE(1, 1, 0)                                # THREAD_POWER_THROTTLING_EXECUTION_SPEED forced OFF
+            k.SetThreadInformation(t, 3, ctypes.byref(st), ctypes.sizeof(st))   # ThreadPowerThrottling
         elif hasattr(os, "sched_setaffinity"):
             avail = sorted(os.sched_getaffinity(0))
             os.sched_setaffinity(0, {avail[cpu % len(avail)]})
