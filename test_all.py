@@ -265,7 +265,13 @@ try:
     n, err = c.submit_batch([dict(b) for b in blks])
     check("2.1 batch apply rebuilds the same chain", n == len(blks) and not err and c.tip["hash"] == info["tip"])
     badb = [dict(b) for b in blks]
-    hb = bytearray.fromhex(badb[-1]["header"]); hb[76] ^= 1; badb[-1]["header"] = bytes(hb).hex()
+    hb = bytearray.fromhex(badb[-1]["header"])
+    for _x in range(1, 256):                      # v2.2: pick a nonce that really fails (diff 20 passes 1 time in 20)
+        hb[76] ^= _x
+        badb[-1]["header"] = bytes(hb).hex()
+        if int.from_bytes(N3._hash_of_block(badb[-1]), "big") > N3.target_of(int(env["FIZZY_GENESIS_DIFF"])):
+            break
+        hb[76] ^= _x
     c2 = N3.Chain(None)
     n2, err2 = c2.submit_batch(badb)
     check("2.1 batch stops at a block with bad work", n2 == len(blks) - 1 and "work" in err2)
@@ -310,5 +316,144 @@ finally:
     for p in procs:
         p.kill()
     shutil.rmtree(tmp, ignore_errors=True)
+
+# ===== 2.2.0 security tests (no network needed) =====
+import fizzy_node as SN
+import fizzy_guard as SG
+import params as SP
+
+_sk = bytes(range(32))
+_pub = ed.public_key(_sk)
+_from = SN.addr_from_pub(_pub)
+_tx = {"type": "transfer", "from": _from, "pubkey": _pub.hex(), "to": "FZY" + "1" * 40,
+       "amount": SP.COIN, "fee": SP.tx_fee(SP.COIN), "nonce": 1}
+_tx["sig"] = ed.sign(_sk, SN.tx_sign_bytes(_tx)).hex()
+check("2.2 wallet-made payment is standard", SN.tx_is_standard(_tx))
+_pad = dict(_tx, sig=_tx["sig"] + " " * 2000)
+check("2.2 padded signature still verifies (old hole)", SN.check_transfer(dict(_pad), {_from: 10 * SP.COIN}, {}) is None)
+check("2.2 padded signature is refused by policy", not SN.tx_is_standard(_pad))
+check("2.2 upper-case hex refused by policy", not SN.tx_is_standard(dict(_tx, sig=_tx["sig"].upper())))
+_c = SN.Chain(None)
+_c.bal[_from] = 10 * SP.COIN
+_ok, _msg = _c.add_tx(_pad)
+check("2.2 node will not take a padded payment", not _ok and "non-standard" in _msg)
+_calls = [0]
+_real_verify = SN.ed.verify
+def _count(*a):
+    _calls[0] += 1
+    return _real_verify(*a)
+SN.ed.verify = _count
+SN._SIG_OK.clear()
+for _ in range(5):
+    SN.check_transfer(dict(_tx), {_from: 10 * SP.COIN}, {})
+SN.ed.verify = _real_verify
+check("2.2 signature cache: 5 checks, 1 real verify", _calls[0] == 1)
+_bad = dict(_tx, to="FZY" + "2" * 40)
+check("2.2 cache never accepts a changed payment", SN.check_transfer(_bad, {_from: 10 * SP.COIN}, {}) == "bad signature")
+
+# checkpoints
+_g = SN.Chain(None)
+_save_cp = SP.CHECKPOINTS
+SP.CHECKPOINTS = {1: "00" * 32}
+_t = _g.template("FZY" + "3" * 40)
+_v = _g._validate(dict(height=1, header=_t["header"], txs=_t["txs"]), time.time(), prehash=b"\0" * 31 + b"\1")
+SP.CHECKPOINTS = _save_cp
+check("2.2 block that breaks a checkpoint is refused", not _v[0] and "checkpoint" in _v[1])
+if SP.NETWORK == "mainnet":
+    check("2.2 mainnet has checkpoints at 100 and 120", set(SP.CHECKPOINTS) >= {100, 120})
+
+# reorg depth limit
+class _FakeChain:
+    def height(self): return 200
+_save_fp = SN.fork_point
+SN.fork_point = lambda c, p: 100
+SN.BANNED.clear()
+check("2.2 100-block reorg refused (limit %d)" % SP.MAX_REORG, SN.full_replay(_FakeChain(), "http://203.0.113.9:8645") is False)
+check("2.2 peer that tried it is banned", SN.is_banned("http://203.0.113.9:8645"))
+SN.fork_point = _save_fp
+SN.BANNED.clear()
+check("2.2 bad-block errors ban, stale ones do not",
+      SN._bad_block_error("insufficient work") and SN._bad_block_error("checkpoint mismatch at height 5")
+      and not SN._bad_block_error("stale: prev mismatch") and not SN._bad_block_error(""))
+
+# peer addresses from strangers
+check("2.2 LAN / loopback / router peers refused",
+      not any(SG.public_url(u) for u in ("http://127.0.0.1:8645", "http://192.168.1.1:80", "http://10.0.0.5:8645",
+                                         "http://169.254.169.254", "http://[::1]:8645", "http://0.0.0.0:8645",
+                                         "http://100.64.0.1:8645")))
+check("2.2 public peer address allowed", SG.public_url("http://8.8.8.8:8645"))
+
+# browser protection
+class _Hd(dict):
+    def get(self, k, d=None):
+        return dict.get(self, k.lower(), d)
+class _Req:
+    def __init__(self, ip, **h):
+        self.client_address = (ip, 5000)
+        self.headers = _Hd({k.lower().replace("_", "-"): v for k, v in h.items()})
+_J = "application/json"
+check("2.2 HQ's own page can send commands", SG.local_request(_Req("127.0.0.1", Host="127.0.0.1:8650",
+      Origin="http://127.0.0.1:8650", Content_Type=_J, Sec_Fetch_Site="same-origin"), 8650, True))
+check("2.2 script on this PC can send commands", SG.local_request(_Req("127.0.0.1", Host="127.0.0.1:8650", Content_Type=_J), 8650, True))
+check("2.2 other web site refused", not SG.local_request(_Req("127.0.0.1", Host="127.0.0.1:8650",
+      Origin="https://evil.example", Content_Type=_J), 8650, True))
+check("2.2 DNS rebinding refused", not SG.local_request(_Req("127.0.0.1", Host="evil.example:8650", Content_Type=_J), 8650, True))
+check("2.2 another local page (node explorer) refused", not SG.local_request(_Req("127.0.0.1", Host="127.0.0.1:8650",
+      Origin="http://127.0.0.1:8645", Content_Type=_J), 8650, True))
+check("2.2 text/plain form post refused", not SG.local_request(_Req("127.0.0.1", Host="127.0.0.1:8650",
+      Content_Type="text/plain"), 8650, True))
+check("2.2 cross-site fetch refused", not SG.local_request(_Req("127.0.0.1", Host="127.0.0.1:8650",
+      Content_Type=_J, Sec_Fetch_Site="cross-site"), 8650, True))
+check("2.2 other computer refused", not SG.local_request(_Req("203.0.113.5", Host="127.0.0.1:8650", Content_Type=_J), 8650, True))
+
+# pool: fake share flood + unlock lockout
+import fizzy_pool as SPool
+_pl = SPool.Pool.__new__(SPool.Pool)
+_pl.lock = threading.RLock() if "threading" in globals() else __import__("threading").RLock()
+_pl.bad, _pl.blocked, _pl.stats = {}, {}, {"blocked": 0}
+for _ in range(SPool.BAD_SHARES):
+    _pl._fake_share("203.0.113.7")
+check("2.2 pool blocks a fake-share flooder", _pl.is_blocked("203.0.113.7"))
+check("2.2 pool leaves honest miners alone", not _pl.is_blocked("203.0.113.8"))
+_wt = tempfile.mkdtemp()
+_wpath = os.path.join(_wt, "w.json")
+W0.new_wallet(_wpath, "correct horse battery")
+_pl.wallet_path, _pl.unlock_fails, _pl.unlock_until, _pl.wallet, _pl.payout_note = _wpath, 0, 0.0, None, ""
+for _ in range(SPool.UNLOCK_TRIES):
+    _pl.unlock("wrong")
+_r = _pl.unlock("correct horse battery")
+check("2.2 pool unlock locks after %d wrong passwords" % SPool.UNLOCK_TRIES, not _r[0] and "too many" in _r[1])
+_pl.unlock_until = 0
+check("2.2 right password works after the lock", _pl.unlock("correct horse battery")[0])
+shutil.rmtree(_wt, ignore_errors=True)
+
+# release check: invalid signature and planted code must fail
+import fizzy_verify as SV
+if os.path.exists(SV.MANIFEST):
+    _vt = tempfile.mkdtemp()
+    for f in SV.program_files() + ["MANIFEST.sha256"]:
+        os.makedirs(os.path.dirname(os.path.join(_vt, f)) or _vt, exist_ok=True)
+        shutil.copy2(f, os.path.join(_vt, f))
+    _ws = os.path.join(_vt, "wallet.json")
+    W0.new_wallet(_ws)
+    _wl = W0.load_wallet(_ws)
+    _m = b"FIZZY release manifest v1\0" + open(os.path.join(_vt, "MANIFEST.sha256"), "rb").read()
+    json.dump({"address": _wl["address"], "pubkey": _wl["pubkey"],
+               "sig": ed.sign(bytes.fromhex(_wl["secret"]), _m).hex()}, open(os.path.join(_vt, "MANIFEST.sig"), "w"))
+    _r = subprocess.run([sys.executable, "fizzy_verify.py"], cwd=_vt, capture_output=True, text=True)
+    check("2.2 non-official signer gets a warning", _r.returncode == 0 and "NOT the official" in _r.stdout)
+    with open(os.path.join(_vt, "MANIFEST.sha256"), "a") as fh:
+        fh.write("\n")
+    _r = subprocess.run([sys.executable, "fizzy_verify.py"], cwd=_vt, capture_output=True, text=True)
+    check("2.2 invalid signature now FAILS the check", _r.returncode != 0 and "INVALID" in _r.stdout)
+    _m = b"FIZZY release manifest v1\0" + open(os.path.join(_vt, "MANIFEST.sha256"), "rb").read()
+    json.dump({"address": _wl["address"], "pubkey": _wl["pubkey"],
+               "sig": ed.sign(bytes.fromhex(_wl["secret"]), _m).hex()}, open(os.path.join(_vt, "MANIFEST.sig"), "w"))
+    open(os.path.join(_vt, "json.py"), "w").write("print('PLANTED CODE RAN')\n")
+    _r = subprocess.run([sys.executable, "-I", os.path.join(_vt, "fizzy_verify.py")], cwd=_vt, capture_output=True, text=True)
+    check("2.2 planted json.py is caught (and never runs)", _r.returncode != 0 and "EXTRA    json.py" in _r.stdout
+          and "PLANTED" not in _r.stdout)
+    shutil.rmtree(_vt, ignore_errors=True)
+
 print("ALL OK" if ok else "FAILED")
 sys.exit(0 if ok else 1)

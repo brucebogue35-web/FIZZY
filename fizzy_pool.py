@@ -14,7 +14,11 @@ How it works
   pool's /pool/tip lets miners drop stale work within a second.
 
 Run: POOL.bat  (or python fizzy_pool.py --host 0.0.0.0).  Miners: MINE.bat with a pool URL, or FIZZY HQ (Pool).
-Pool page: http://<pool-ip>:8655/"""
+Pool page: http://<pool-ip>:8655/
+
+v2.2 security: a computer that keeps sending fake shares is blocked for 15 minutes (each share costs the pool a
+real hash to check), the wallet unlock only works from FIZZY HQ on this PC (web pages are refused) and locks for
+5 minutes after 5 wrong passwords, and the duplicate-share memory is capped."""
 import argparse
 import collections
 import getpass
@@ -31,6 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import params as P
+import fizzy_guard as G
 import fizzy_node as N
 import fizzy_wallet as W
 from fizzy_version import VERSION
@@ -45,6 +50,11 @@ STALE_GRACE = 2.0             # seconds after a new block during which shares fo
 SLOTS = 240                   # distinct header times handed out per template (each 1 s apart, all < MAX_FUTURE)
 TEMPLATE_REFRESH = 15         # seconds: refresh templates so new transactions get into pool blocks
 HASHRATE_WINDOW = 600
+BAD_SHARES = 30               # fake shares from one IP address within BAD_WINDOW seconds -> blocked
+BAD_WINDOW = 300
+BLOCK_SECONDS = 900           # how long a share flooder is blocked
+UNLOCK_TRIES = 5              # wrong wallet passwords before the unlock is locked
+UNLOCK_LOCK = 300             # seconds
 
 
 def http(url, data=None, timeout=10):
@@ -102,7 +112,10 @@ class Pool:
         self.paid = {}                # addr -> units paid out in total
         self.blocks = []              # found blocks
         self.payments = []            # payouts
-        self.stats = dict(shares=0, stale=0, invalid=0, dup=0, blocks=0, orphaned=0)
+        self.stats = dict(shares=0, stale=0, invalid=0, dup=0, blocks=0, orphaned=0, blocked=0)
+        self.bad = {}                 # ip -> [window start, fake shares]
+        self.blocked = {}             # ip -> time the block ends
+        self.unlock_fails, self.unlock_until = 0, 0.0
         self._load()
         self.dirty = False
 
@@ -121,13 +134,21 @@ class Pool:
 
     def unlock(self, password):
         """Open the pool wallet so payouts can run (password stays in memory only)."""
+        if time.time() < self.unlock_until:
+            return False, "too many wrong passwords - try again in %d s" % (self.unlock_until - time.time())
         if W.is_encrypted(self.wallet_path) and not password:
             return False, "type the wallet password"
         try:
             w = W.load_wallet(self.wallet_path, password) if W.is_encrypted(self.wallet_path) \
                 else W.load_wallet(self.wallet_path)
         except Exception as e:
+            self.unlock_fails += 1
+            if self.unlock_fails >= UNLOCK_TRIES:
+                self.unlock_fails, self.unlock_until = 0, time.time() + UNLOCK_LOCK
+                print("%s pool unlock locked for %d s after %d wrong passwords" % (
+                    time.strftime("%H:%M:%S"), UNLOCK_LOCK, UNLOCK_TRIES), flush=True)
             return False, str(e)[:80]
+        self.unlock_fails = 0
         self.wallet, self.payout_note = w, ""
         print("%s payouts unlocked" % time.strftime("%H:%M:%S"), flush=True)
         return True, "payouts on"
@@ -237,7 +258,34 @@ class Pool:
                         share_diff=diff, target=N.target_of(diff).to_bytes(32, "big").hex(),
                         block_target=t["block_target"].to_bytes(32, "big").hex(), tip=self.tip["hash"])
 
-    def submit(self, body):
+    def is_blocked(self, ip):
+        with self.lock:
+            until = self.blocked.get(ip)
+            if until and until < time.time():
+                del self.blocked[ip]
+                return False
+            return bool(until)
+
+    def _fake_share(self, ip):
+        """Count a share that cost a real hash to check but was worthless; block the IP if it keeps happening."""
+        if not ip or ip in G.LOCAL_IPS:
+            return
+        now = time.time()
+        with self.lock:
+            b = self.bad.get(ip)
+            if not b or now - b[0] > BAD_WINDOW:
+                b = self.bad[ip] = [now, 0]
+            b[1] += 1
+            if b[1] >= BAD_SHARES:
+                self.blocked[ip] = now + BLOCK_SECONDS
+                self.stats["blocked"] += 1
+                del self.bad[ip]
+                print("%s blocked %s for %d min: %d fake shares" % (time.strftime("%H:%M:%S"), ip,
+                                                                   BLOCK_SECONDS // 60, BAD_SHARES), flush=True)
+            if len(self.bad) > 10000:
+                self.bad.clear()
+
+    def submit(self, body, ip=""):
         try:
             jid, nonce = str(body["job_id"]), int(body["nonce"])
         except Exception:
@@ -261,12 +309,15 @@ class Pool:
             if key in self.seen:
                 self.stats["dup"] += 1
                 return dict(ok=False, msg="duplicate share")
+            if len(self.seen) > 500000:
+                self.seen.clear()
             self.seen.add(key)
         hh = N.pow_hash(N.ALGO_IDS[job["algo"]], hdr)       # real proof-of-work check, done here
         v = int.from_bytes(hh, "big")
         if v > N.target_of(job["share_diff"]):
             with self.lock:
                 self.stats["invalid"] += 1
+            self._fake_share(ip)
             return dict(ok=False, msg="share above target")
         now = time.time()
         block = None
@@ -507,7 +558,7 @@ def make_handler(pool):
                 pass                                       # the other side gave up waiting: nothing to do
 
         def do_GET(self):
-            if not limiter.ok(self.client_address[0]):
+            if not limiter.ok(self.client_address[0]) or pool.is_blocked(self.client_address[0]):
                 return self._send(dict(error="slow down"), 429)
             path, _, qs = self.path.partition("?")
             q = dict(x.split("=", 1) for x in qs.split("&") if "=" in x)
@@ -531,7 +582,7 @@ def make_handler(pool):
             self._send(dict(error="unknown"), 404)
 
         def do_POST(self):
-            if not limiter.ok(self.client_address[0]):
+            if not limiter.ok(self.client_address[0]) or pool.is_blocked(self.client_address[0]):
                 return self._send(dict(error="slow down"), 429)
             try:
                 n = int(self.headers.get("Content-Length", 0))
@@ -541,9 +592,9 @@ def make_handler(pool):
             except Exception:
                 return self._send(dict(error="bad json"), 400)
             if self.path == "/pool/submit" and isinstance(body, dict):
-                return self._send(pool.submit(body))
+                return self._send(pool.submit(body, self.client_address[0]))
             if self.path == "/pool/unlock" and isinstance(body, dict):      # FIZZY HQ on this PC only
-                if self.client_address[0] not in ("127.0.0.1", "::1"):
+                if not G.local_request(self, self.server.server_address[1], command=True):
                     return self._send(dict(error="local only"), 403)
                 ok, msg = pool.unlock(str(body.get("password", "")))
                 return self._send(dict(ok=ok, msg=msg))

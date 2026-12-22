@@ -37,6 +37,21 @@ SEEDS = ['http://fizzycoin-cpu.ddns.net:8645', 'http://118.82.143.142:8645']
 # Official FIZZY pool (not a chain rule - miners can still choose solo or any other pool)
 OFFICIAL_POOL = "http://fizzycoin-cpu.ddns.net:8655"
 
+# ===== 2.2.0 SECURITY (node policy, not chain rules: blocks and payments valid before are still valid) =====
+# Releases are signed by this address. VERIFY.bat says "OFFICIAL" only for this signer.
+OFFICIAL_SIGNER = "FZYe3881b72f7d8de5023518f16eb5d0f1ac69aeaeb"
+# Checkpoints: blocks every FIZZY node knows by heart. A chain that disagrees at any of these heights is
+# refused, however much work it claims, so nobody can rent hash power and rewrite history before them.
+CHECKPOINTS = {
+    100: "000002da41369d86041269389f1adaaeacacee05cf8815d4c635088ea01ad368",
+    120: "00000228a7a129e6571c7c495138faca3bdb582373c74c3b23a8e095923385e6",
+} if NETWORK == "mainnet" else {}
+# Deepest automatic reorg a node accepts (blocks). Anything deeper is refused and logged: that is what a
+# 51% / double-spend attack looks like. About a day of blocks at today's rate.
+MAX_REORG = 50
+MAX_TX_BYTES = 1024                 # relay policy: a normal payment is about 400 bytes; bigger ones are not relayed
+BAN_SECONDS = 3600                  # a peer that sends invalid blocks is ignored this long
+
 # ===== FIZZY LAW =====
 # On mainnet these two fees are law: exactly 2% and 2%. They are written into the genesis block itself
 # (see fizzy_node.make_genesis), so a node with any other fee has a different genesis and can never join

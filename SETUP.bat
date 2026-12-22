@@ -13,7 +13,7 @@ echo.
 echo Built OK.
 
 :test
-%PY% fizzy_verify.py
+%PY% -I "%~dp0fizzy_verify.py"
 echo Running the self-test, this takes a minute or two...
 %PY% test_all.py
 echo.

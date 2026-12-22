@@ -19,7 +19,7 @@ import fizzy_ed25519 as ed
 import params as P
 from fizzy_node import addr_from_pub, tx_sign_bytes, valid_address
 
-MIN_PASSWORD = 8
+MIN_PASSWORD = 10
 
 
 # ---------- v1 format (read only, kept so old wallets still open) ----------

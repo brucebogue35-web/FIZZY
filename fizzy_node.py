@@ -11,7 +11,12 @@ gives the dashboards one entry per connected node: address, direction, height, v
 v2.1 (fast sync): blocks come 500 at a time, the next batch downloads while this one is checked, proof-of-work
 is checked on several CPU threads at once, each batch is written to disk in one go, and the fork point of a
 reorg is found with one request (/hashes) instead of one request per block. Works with older nodes too.
-/syncstatus (local only) tells the dashboards how far a sync has got. Consensus rules are unchanged."""
+/syncstatus (local only) tells the dashboards how far a sync has got. Consensus rules are unchanged.
+v2.2 (security): checkpoints + a maximum reorg depth (stops history being rewritten with rented hash power),
+signature cache (an attacker can no longer make the node re-check thousands of signatures per request),
+strict payment format (no padded hex: stops chain bloat and txid tampering), peers that send invalid blocks are
+banned for an hour, peer replies are size-capped, peer addresses from strangers must be public internet
+addresses, and the local-only commands refuse requests from web pages. Consensus rules are unchanged."""
 import argparse
 import hashlib
 import json
@@ -25,6 +30,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import fizzy_ed25519 as ed
+import fizzy_guard as G
 import params as P
 from fizzyhash import fizzy_hash
 import fizzyrx
@@ -108,6 +114,33 @@ def tx_sign_bytes(tx):
 
 
 TX_KEYS = {"type", "from", "pubkey", "to", "amount", "fee", "nonce", "sig"}
+_HEX = set("0123456789abcdef")
+_SIG_OK = {}                    # signature cache: payments already checked are not checked again (v2.2)
+_SIG_LOCK = threading.Lock()
+
+
+def _lower_hex(v, n):
+    return isinstance(v, str) and len(v) == n and set(v) <= _HEX
+
+
+def tx_is_standard(tx):
+    """Relay policy (v2.2, not a chain rule): exactly the format a FIZZY wallet makes. Padded or upper-case hex
+    would let anyone change a payment's txid or stuff megabytes into the chain without breaking its signature."""
+    return isinstance(tx, dict) and _lower_hex(tx.get("pubkey"), 64) and _lower_hex(tx.get("sig"), 128) \
+        and len(canon(tx)) <= P.MAX_TX_BYTES
+
+
+def _sig_valid(pub, msg, sig):
+    key = hashlib.sha256(pub + sig + msg).digest()
+    if key in _SIG_OK:
+        return True
+    if not ed.verify(pub, msg, sig):
+        return False
+    with _SIG_LOCK:
+        if len(_SIG_OK) > 100000:
+            _SIG_OK.clear()
+        _SIG_OK[key] = True
+    return True
 
 
 def check_transfer(tx, bal, nonce):
@@ -132,7 +165,7 @@ def check_transfer(tx, bal, nonce):
             return "bad nonce"
         if bal.get(frm, 0) < amt + fee:
             return "insufficient balance"
-        if not ed.verify(pub, tx_sign_bytes(tx), bytes.fromhex(tx["sig"])):
+        if not _sig_valid(pub, tx_sign_bytes(tx), bytes.fromhex(tx["sig"])):
             return "bad signature"
     except Exception:
         return "malformed tx"
@@ -254,7 +287,7 @@ class Chain:
     # mempool view: which pending transfers can go in the next block
     def _pending_view(self):
         bal, nonce = dict(self.bal), dict(self.nonce)
-        remaining = sorted(self.mempool.values(), key=lambda t: (-t["fee"], t["nonce"]))
+        remaining = sorted((t for t in self.mempool.values() if tx_is_standard(t)), key=lambda t: (-t["fee"], t["nonce"]))
         chosen, progress = [], True
         while progress and remaining and len(chosen) < P.MAX_TXS:
             progress, nxt = False, []
@@ -278,6 +311,8 @@ class Chain:
                 return False, "known"
             if len(self.mempool) >= P.MAX_MEMPOOL:
                 return False, "mempool full"
+            if not tx_is_standard(tx):
+                return False, "non-standard payment format (padded hex or too large)"
             _, bal, nonce = self._pending_view()
             err = check_transfer(tx, bal, nonce)
             if err:
@@ -327,6 +362,9 @@ class Chain:
                 hh = pow_hash(H["version"], hdr)
             if len(hh) != 32 or int.from_bytes(hh, "big") > target_of(H["diff"]):
                 return False, "insufficient work", None
+            cp = P.CHECKPOINTS.get(h)
+            if cp and hh.hex() != cp:
+                return False, "checkpoint mismatch at height %d (not the real FIZZY chain)" % h, None
             bal, nonce, fees = dict(self.bal), dict(self.nonce), 0
             for t in txs[1:]:
                 err = check_transfer(t, bal, nonce)
@@ -427,7 +465,33 @@ def http_json(url, data=None, timeout=10):
     req = urllib.request.Request(url, data=json.dumps(data).encode() if data is not None else None,
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read())
+        return json.loads(G.read_limited(r))
+
+
+BANNED = {}                     # peer url -> time the ban ends (v2.2: peers that sent invalid blocks)
+_BAN_LOCK = threading.Lock()
+
+
+def ban(peer, why):
+    with _BAN_LOCK:
+        first = peer not in BANNED or BANNED[peer] < time.time()
+        BANNED[peer] = time.time() + P.BAN_SECONDS
+    if first:
+        print("peer %s banned for %d min: %s" % (peer, P.BAN_SECONDS // 60, str(why)[:100]), flush=True)
+
+
+def is_banned(peer):
+    with _BAN_LOCK:
+        until = BANNED.get(peer)
+        if until and until < time.time():
+            del BANNED[peer]
+            return False
+        return bool(until)
+
+
+def _bad_block_error(err):
+    """Errors that prove the peer sent a block no honest node would send (not just an old or racing one)."""
+    return bool(err) and not err.startswith(("stale", "bad time"))
 
 
 SYNC = dict(active=False, peer="", start=0, target=0, height=0, since=0.0, blocks=0, rate=0.0, last="", last_done=0.0)
@@ -491,6 +555,9 @@ class _Prefetch:
         self._start(start)
 
 
+CHUNK = 64                      # v2.2: proof-of-work is checked 64 blocks at a time, so a peer sending junk wastes little
+
+
 def apply_from(chain, peer, start, target_work, stop_at=None):
     """Pipelined download + parallel proof-of-work check + batched apply. Returns blocks added."""
     added, pf = 0, _Prefetch(peer, start)
@@ -498,9 +565,18 @@ def apply_from(chain, peer, start, target_work, stop_at=None):
         blks = pf.get(start)
         if not isinstance(blks, list) or not blks:
             break
+        blks = blks[:SYNC_BATCH]
         if len(blks) >= 100:                    # a full batch: start downloading the next one right away
             pf.next(start + len(blks))
-        n, err = chain.submit_batch(blks, hash_blocks(blks))
+        n, err = 0, ""
+        for i in range(0, len(blks), CHUNK):
+            part = blks[i:i + CHUNK]
+            k, err = chain.submit_batch(part, hash_blocks(part))
+            n += k
+            if err or k < len(part):
+                break
+        if _bad_block_error(err):
+            ban(peer, err)
         added += n
         SYNC["blocks"] += n
         SYNC["height"] = chain.height()
@@ -520,6 +596,16 @@ def full_replay(chain, peer):
     """Reorg: copy our blocks up to the fork point (already verified, no re-hash), then verify the peer's blocks."""
     fp = fork_point(chain, peer)
     if fp is None:
+        return False
+    depth = chain.height() - fp
+    if depth > P.MAX_REORG:                 # v2.2: refuse to rewrite more than MAX_REORG blocks of history
+        msg = "refused a %d-block reorg from %s (limit %d) - possible 51%% attack" % (depth, peer, P.MAX_REORG)
+        print("WARNING: " + msg, flush=True)
+        SYNC["last"] = msg
+        ban(peer, "tried a %d-block reorg" % depth)
+        return False
+    if P.CHECKPOINTS and fp < max(P.CHECKPOINTS) <= chain.height():
+        ban(peer, "chain conflicts with a checkpoint")
         return False
     new = Chain(None)
     with chain.lock:
@@ -681,7 +767,7 @@ class Node:
     def try_add(self, url, manual=False):
         """Check a new peer address and keep it if it is a working FIZZY node on our chain."""
         url = norm_url(url)
-        if not url:
+        if not url or (not manual and is_banned(url)):
             return False
         with self.lock:
             if url in self.selfurls or url in self.trying:
@@ -808,7 +894,8 @@ class Node:
                 threading.Thread(target=self._probe_once, args=(u,), daemon=True).start()
             time.sleep(min(PEER_REFRESH, 1.5))     # let fast peers answer before checking who is ahead
             with self.lock:
-                ahead = any(st["ok"] and st.get("work", 0) > self.chain.work for st in self.peers.values())
+                ahead = any(st["ok"] and st.get("work", 0) > self.chain.work and not is_banned(u)
+                            for u, st in self.peers.items())
             if ahead:
                 self.wake.set()                             # a peer has more work: sync now
             time.sleep(max(0.2, PEER_REFRESH - (time.time() - start)))
@@ -823,7 +910,8 @@ class Node:
             except Exception:
                 pass
         known = set(self.all_peers()) | self.selfurls
-        for u in list(found - known)[:16]:
+        found = {u for u in found - known if not is_banned(u) and G.public_url(u)}    # v2.2: no LAN probing
+        for u in list(found)[:16]:
             threading.Thread(target=self.try_add, args=(u,), daemon=True).start()
 
     def broadcast(self, path, obj):
@@ -833,7 +921,8 @@ class Node:
             except Exception:
                 pass
         for p in self.good_peers():
-            threading.Thread(target=post, args=(p,), daemon=True).start()
+            if not is_banned(p):
+                threading.Thread(target=post, args=(p,), daemon=True).start()
 
     def sync_loop(self):
         first = True
@@ -848,12 +937,15 @@ class Node:
             for work, u in ahead:
                 if work <= self.chain.work:
                     break
+                if is_banned(u):
+                    continue
                 try:
                     sync_from(self.chain, u)
                 except Exception as e:
                     SYNC.update(active=False, last=str(e)[:120])
             with self.lock:                     # still behind someone (new blocks arrived meanwhile): go again now
-                if any(st["ok"] and st.get("work", 0) > self.chain.work for st in self.peers.values()):
+                if any(st["ok"] and st.get("work", 0) > self.chain.work and not is_banned(u)
+                       for u, st in self.peers.items()):
                     self.wake.set()
             if time.time() - self.last_pex > PEX_INTERVAL:
                 self.last_pex = time.time()
@@ -961,7 +1053,7 @@ def make_handler(node):
                 except ValueError:
                     self._send(dict(error="bad range"), 400)
             elif path == "/syncstatus":
-                if self.client_address[0] not in ("127.0.0.1", "::1"):
+                if not G.local_request(self, node.port):
                     return self._send(dict(error="local only"), 403)
                 with node.lock:
                     best = max([st.get("height", -1) for st in node.peers.values() if st["ok"]] +
@@ -982,7 +1074,7 @@ def make_handler(node):
             elif path == "/peers":
                 self._send(dict(peers=node.good_peers()))
             elif path == "/netpeers":
-                if self.client_address[0] not in ("127.0.0.1", "::1"):
+                if not G.local_request(self, node.port):
                     return self._send(dict(error="local only"), 403)
                 self._send(node.net_peers())
             else:
@@ -1013,7 +1105,7 @@ def make_handler(node):
                 self._send(dict(ok=ok, node_id=node.node_id, genesis=node.genesis, height=chain.height(),
                                 version=NET_VERSION))
             elif self.path == "/addpeer":
-                if self.client_address[0] not in ("127.0.0.1", "::1"):
+                if not G.local_request(self, node.port, command=True):
                     return self._send(dict(error="local only"), 403)
                 ok = node.add_peer(str(body.get("peer", ""))) if isinstance(body, dict) else False
                 self._send(dict(ok=ok), 200 if ok else 400)

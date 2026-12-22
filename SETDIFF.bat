@@ -9,6 +9,6 @@ set OK=
 set /p OK=Type YES to continue:
 if not "%OK%"=="YES" exit /b 0
 %PY% set_diff.py auto
-%PY% fizzy_verify.py --make
+%PY% -I "%~dp0fizzy_verify.py" --make
 pause
 exit /b 0

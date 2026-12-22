@@ -1,6 +1,7 @@
 """FIZZY mining dashboard: a local web page with Start miner / Stop miner buttons.
 Runs the real node and the real miner (fizzy_node.py, fizzy_miner.py) as child processes.
 Open http://127.0.0.1:8650/  (only this computer can reach it)."""
+import fizzy_guard as G
 import collections
 import json
 import os
@@ -221,7 +222,7 @@ class H(BaseHTTPRequestHandler):
             pass                     # the browser closed the page or reloaded: nothing to do
 
     def host_ok(self):
-        return self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost")
+        return G.local_request(self, DASH_PORT)
 
     def do_GET(self):
         if not self.host_ok():
@@ -235,8 +236,7 @@ class H(BaseHTTPRequestHandler):
         self.send({"error": "unknown"}, 404)
 
     def do_POST(self):
-        origin = self.headers.get("Origin", "")
-        if not self.host_ok() or (origin and origin.split("//")[-1].split(":")[0] not in ("127.0.0.1", "localhost")):
+        if not G.local_request(self, DASH_PORT, command=True):    # v2.2: web pages and other local ports refused
             return self.send({"error": "forbidden"}, 403)
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 2))

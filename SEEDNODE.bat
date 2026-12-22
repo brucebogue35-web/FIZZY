@@ -2,7 +2,7 @@
 call "%~dp0_env.bat"
 title FIZZY SEED NODE - leave this window open
 if not exist fizzyhash.dll goto nodll
-%PY% fizzy_verify.py
+%PY% -I "%~dp0fizzy_verify.py"
 if errorlevel 1 goto tampered
 echo FIZZY seed node: other miners connect to this PC on port 8645.
 echo Router: forward TCP port 8645 to this PC. Windows: run FIREWALL.bat once.

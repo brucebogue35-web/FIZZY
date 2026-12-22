@@ -2,7 +2,7 @@
 call "%~dp0_env.bat"
 title FIZZY POOL - leave this window open
 if not exist fizzyhash.dll goto nodll
-%PY% fizzy_verify.py
+%PY% -I "%~dp0fizzy_verify.py"
 if errorlevel 1 goto tampered
 if not exist wallet.json %PY% fizzy_wallet.py new
 %PY% -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8655/pool/tip',timeout=3)" >nul 2>nul

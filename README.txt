@@ -1,4 +1,4 @@
-FIZZY (FZY) 2.1.1 - MAINNET
+FIZZY (FZY) 2.2.0 - MAINNET
 ===========================
 
 Official pool: http://fizzycoin-cpu.ddns.net:8655
@@ -16,6 +16,12 @@ Everyday use:
   VERIFY.bat        check no program file has been changed
   FIZZY.bat         menu with everything
 
+New in 2.2.0 (security)
+  Checkpoints + 50-block reorg limit (51% protection), padded payments refused (chain bloat),
+  signature cache, bad peers banned for an hour, 64 MB peer reply cap, public-only peer discovery,
+  web pages blocked from HQ / node / pool commands, pool share-flood blocking and unlock lockout,
+  VERIFY.bat fails on invalid signatures and planted files and shows OFFICIAL for the real signer.
+
 New in 2.1.1
   Addresses     - new seed node and official pool address built in. 1.0.x and 2.1.0 look for the old one: update.
   Payments      - if a block loses to a heavier chain, its payments go back in the queue instead of vanishing.
@@ -31,5 +37,5 @@ New in 2.1.0
                   nodes / network / explorer / earnings / security / log.
 
 Unchanged (chain rules): genesis, 2% developer share, 2% transaction fee, rewards, difficulty, wallets.
-2.1.1 nodes work with 1.0.x nodes in both directions. LAUNCH.bat is the one-time mainnet launch tool:
+2.2.0 and 2.1.1 nodes work with 1.0.x nodes in both directions. LAUNCH.bat is the one-time mainnet launch tool:
 mainnet has launched, do not run it again.

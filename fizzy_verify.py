@@ -6,17 +6,25 @@
 
 The signature check prints the signer's address. Compare it with your own published address:
 anyone can sign a manifest, only YOUR address proves it was you.
+
+v2.2: an INVALID signature now fails the check (before, it still said OK), program files that are not in the
+release (for example a planted .py file that Python would load) fail it too, and the check says clearly
+whether the release was signed by the official FIZZY developer address (params.OFFICIAL_SIGNER).
 """
 import json
 import os
 import sys
 
-import fizzy_crypto as C
-
 HERE = os.path.dirname(os.path.abspath(__file__))
+# v2.2: the .bat files run this with python -I (isolated), so a planted json.py or os.py in this folder cannot
+# hijack the checker. FIZZY's own modules are then found by adding this folder at the END of the search path.
+if HERE not in sys.path:
+    sys.path.append(HERE)
+
+import fizzy_crypto as C
 MANIFEST = os.path.join(HERE, "MANIFEST.sha256")
 SIGFILE = os.path.join(HERE, "MANIFEST.sig")
-EXTS = (".py", ".c", ".cpp", ".sh", ".dll", ".so", ".html", ".bat", ".txt", ".md")
+EXTS = (".py", ".pyd", ".c", ".cpp", ".sh", ".dll", ".so", ".html", ".bat", ".txt", ".md")
 SKIP = {"MANIFEST.sha256", "MANIFEST.sig", "peers.txt", "node.txt", "node.log", "pool.txt", "mine_pool.txt"}
 
 
@@ -27,7 +35,8 @@ def program_files():
                    and not d.startswith((".", "fizzy_data"))]
         for f in files:
             rel = os.path.relpath(os.path.join(root, f), HERE).replace("\\", "/")
-            if f.endswith(EXTS) and f not in SKIP and not f.startswith(("wallet", "signed_tx", "params_testnet_backup", "launch_record")):
+            if f.endswith(EXTS) and f not in SKIP and (f.endswith((".py", ".pyd", ".dll")) or not f.startswith(
+                    ("wallet", "signed_tx", "params_testnet_backup", "launch_record"))):
                 out.append(rel)
     return sorted(out)
 
@@ -40,15 +49,31 @@ def make():
     print("MANIFEST.sha256 written: %d files" % len(lines))
 
 
+CODE_EXTS = (".py", ".pyd", ".dll")     # files Python or Windows would load and run
+
+
+def official_signer():
+    try:
+        import params
+        return getattr(params, "OFFICIAL_SIGNER", "")
+    except Exception:
+        return ""
+
+
 def check(quiet=False):
     if not os.path.exists(MANIFEST):
         print("No MANIFEST.sha256 found - cannot check files.")
         return False
-    bad = []
+    bad, listed = [], set()
     for line in open(MANIFEST):
         if not line.strip():
             continue
-        h, f = line.strip().split("  ", 1)
+        try:
+            h, f = line.strip().split("  ", 1)
+        except ValueError:
+            bad.append("DAMAGED  MANIFEST.sha256")
+            continue
+        listed.add(f)
         p = os.path.join(HERE, f)
         if not os.path.exists(p):
             if f.endswith((".so", ".dll")):
@@ -56,7 +81,15 @@ def check(quiet=False):
             bad.append("MISSING  " + f)
         elif C.sha256_file(p) != h:
             bad.append("CHANGED  " + f)
-    sig = signer()
+    for f in program_files():                               # extra code that is not part of the release
+        if f.endswith(CODE_EXTS) and f not in listed and "/" not in f:
+            bad.append("EXTRA    " + f)
+    try:
+        sig = signer()
+    except Exception:
+        sig = "INVALID SIGNATURE"
+    if sig == "INVALID SIGNATURE":
+        bad.append("INVALID  MANIFEST.sig (the file list was changed after it was signed)")
     if bad:
         print("INTEGRITY CHECK FAILED - these files are not the released versions:")
         for b in bad:
@@ -64,7 +97,15 @@ def check(quiet=False):
         return False
     if not quiet:
         print("Integrity check OK: all program files match MANIFEST.sha256")
-        print("Signed by: %s" % sig if sig else "Manifest is not signed (python fizzy_verify.py --sign to sign it)")
+        off = official_signer()
+        if not sig:
+            print("Manifest is not signed (python fizzy_verify.py --sign to sign it)")
+        elif off and sig == off:
+            print("Signed by: %s  = OFFICIAL FIZZY developer" % sig)
+        else:
+            print("Signed by: %s" % sig)
+            print("WARNING: this is NOT the official FIZZY developer address (%s)." % (off or "unknown"))
+            print("Only use this copy if you trust whoever signed it.")
     return True
 
 

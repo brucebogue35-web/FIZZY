@@ -11,7 +11,7 @@ echo Building the miner, first time only...
 gcc -O3 -shared -o fizzyhash.dll fizzyhash.c
 if errorlevel 1 goto fail
 :built
-%PY% fizzy_verify.py
+%PY% -I "%~dp0fizzy_verify.py"
 if errorlevel 1 goto tampered
 if not exist wallet.json %PY% fizzy_wallet.py new
 for /f %%a in ('%PY% fizzy_wallet.py address') do set ADDR=%%a

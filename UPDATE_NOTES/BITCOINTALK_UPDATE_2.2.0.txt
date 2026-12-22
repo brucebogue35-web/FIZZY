@@ -1,0 +1,17 @@
+[b]FIZZY 2.2.0 released - security update, please upgrade[/b]
+
+[b]Website:[/b] https://brucebogue35-web.github.io/fizzy/
+[b]Official pool:[/b] http://fizzycoin-cpu.ddns.net:8655
+[b]Seed node:[/b] http://fizzycoin-cpu.ddns.net:8645
+
+[list]
+[li][b]51% protection:[/b] checkpoints at blocks 100 and 120, and nodes refuse any reorg deeper than 50 blocks.[/li]
+[li][b]Chain-bloat fix:[/b] padded payments are no longer relayed or mined, so nobody can stuff junk into blocks or change another person's txid.[/li]
+[li][b]DoS protection:[/b] signature cache, 64 MB cap on peer replies, and peers sending invalid blocks are banned for an hour.[/li]
+[li][b]Browser protection:[/b] web pages can no longer send commands to FIZZY HQ, the node or the pool on your PC.[/li]
+[li][b]Pool:[/b] fake-share flooders blocked for 15 minutes, and the wallet unlock locks after 5 wrong passwords.[/li]
+[li][b]VERIFY.bat:[/b] invalid signatures now fail, planted files are caught, and it shows if the release is OFFICIAL.[/li]
+[/list]
+
+Consensus, genesis and the 2% / 2% fees are unchanged. Coins and wallets are safe. Works alongside older nodes.
+Signed by FZYe3881b72f7d8de5023518f16eb5d0f1ac69aeaeb (run VERIFY.bat, it should say OFFICIAL)
