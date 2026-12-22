@@ -253,7 +253,7 @@ def main():
     ap.add_argument("--blocks", type=int, default=0, help="stop after N blocks found (0 = forever)")
     ap.add_argument("--algo", default="rx", choices=["rx", "fizzy"], help="rx = RandomX (rx/0), fizzy = FIZZYHASH")
     ap.add_argument("--slice", type=int, default=20, help="seconds per work/report cycle")
-    ap.add_argument("--pool", default="", help="mine on a FIZZY pool, e.g. http://118.82.235.248:8655 (the pool pays you)")
+    ap.add_argument("--pool", default="", help="mine on a FIZZY pool, official pool: http://fizzycoin-cpu.ddns.net:8655 (the pool pays you)")
     ap.add_argument("--worker", default="", help="name for this computer on the pool (default: computer name)")
     a = ap.parse_args()
     from fizzy_node import check_law

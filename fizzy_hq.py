@@ -75,7 +75,7 @@ def ensure_pool():
 def mining_pool_url(mode):
     if mode != "pool":
         return ""
-    return pool_url() or (LOCAL_POOL if auto()["host_pool"] else "")
+    return pool_url() or (LOCAL_POOL if auto()["host_pool"] else P.OFFICIAL_POOL)
 
 
 def miner_alive():
@@ -95,8 +95,6 @@ def startup():
             time.sleep(1)
     if a["autostart"]:
         url = mining_pool_url(a["mode"])
-        if a["mode"] == "pool" and not url:
-            MD.log("AUTO-START: pool mode but no pool address - mining solo")
         do_start(0, a["algo"], url)
         MD.log("AUTO-START: mining %s" % ("on pool " + url if url else "solo"))
     threading.Thread(target=watchdog, daemon=True).start()

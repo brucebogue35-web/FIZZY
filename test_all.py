@@ -226,6 +226,30 @@ try:
     post(8663, "/addpeer", {"peer": "http://127.0.0.1:8661"})
     check("node C reorgs to heavier chain",
           wait(lambda: get(8663, "/info")["tip"] == get(8661, "/info")["tip"] and get(8663, "/info")["height"] == 4))
+    # ---- 2.1.1 a payment in a replaced block goes back in the queue and confirms on the new chain
+    import fizzy_node as NR
+    NR.P.GENESIS_DIFF = int(env["FIZZY_GENESIS_DIFF"])
+
+    def mine_local(c, addr):
+        k = c.template(addr)
+        h = bytearray.fromhex(k["header"])
+        h[76:80] = F.scan(bytes(h), 0, 2 ** 24, bytes.fromhex(k["target"]))[0].to_bytes(4, "little")
+        return c.submit(dict(height=k["height"], header=bytes(h).hex(), txs=k["txs"]))[0]
+    ra, rb = NR.Chain(None), NR.Chain(None)
+    for _ in range(2):
+        mine_local(ra, w1["address"])
+    for b in ra.blocks[1:]:
+        rb.submit(dict(b))
+    ra.add_tx(W.make_tx(w1, w2["address"], 5 * 10 ** 8, 10 ** 7, 1))
+    mine_local(ra, w1["address"])
+    paid = ra.account(w2["address"])["balance"] == 5.0 and not ra.mempool
+    for _ in range(3):
+        mine_local(rb, w1["address"])
+    check("2.1.1 lighter chain never replaces a heavier one", rb.replace(ra) is False)
+    check("2.1.1 payment is back in the queue after a reorg", paid and ra.replace(rb) and len(ra.mempool) == 1)
+    mine_local(ra, w1["address"])
+    check("2.1.1 payment confirms again on the new chain, once",
+          ra.account(w2["address"])["balance"] == 5.0 and not ra.mempool)
     # ---- 2.1 fast sync
     import fizzy_node as N3
     info = get(8661, "/info")

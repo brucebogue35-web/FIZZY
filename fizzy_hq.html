@@ -148,7 +148,7 @@ tr.mine td{color:var(--lime)}
   <div class="card"><h2>Mining control <span id="phase" class="tag">idle</span></h2>
     <div class="row" style="justify-content:space-between"><div class="seg"><button id="mSolo" class="on">Solo</button><button id="mPool">Pool</button></div>
       <select id="algo" style="flex:1"><option value="rx">RandomX rx/0</option><option value="fizzy">FIZZYHASH</option></select></div>
-    <div class="row" id="poolRow" style="margin-top:6px;display:none"><input id="poolIn" placeholder="Pool address, e.g. http://118.82.235.248:8655" style="flex:1"><button class="btn ghost sm" id="bPoolSave">Save</button></div>
+    <div class="row" id="poolRow" style="margin-top:6px;display:none"><input id="poolIn" placeholder="Empty = official pool fizzycoin-cpu.ddns.net:8655" style="flex:1"><button class="btn ghost sm" id="bPoolSave">Save</button></div>
     <div class="msg" id="modeMsg" style="color:var(--dim)"></div>
     <div class="th" style="margin:3px 0" title="Thread counter: changes live while mining">
       <button class="btn ghost" id="thDown" title="One thread less">−</button>
@@ -389,7 +389,7 @@ function render(d){
   if(mine){const on=!!ps.payouts;$("unlockRow").classList.toggle("on",on);$("lockIcon").textContent=on?"🔓":"🔒";
     $("lockTitle").textContent=on?"Pool payouts: ON":"Pool payouts: LOCKED";$("lockTag").textContent=on?"paying miners":"off";$("lockTag").className="tag "+(on?"":"bad")}
   if(!$("poolIn").value&&A.host_pool&&!$("poolIn").matches(":focus"))$("poolIn").placeholder="Empty = use my pool (this PC)";
-  $("modeMsg").textContent=d.mining?(d.pool?"Mining on "+d.pool:"Solo: whole blocks to your wallet"):MODE=="pool"?(($("poolIn").value||A.host_pool)?"Pool mode: press Start":"Type the pool address and press Save, or tick Host my pool"):"Solo: whole blocks to your wallet";
+  $("modeMsg").textContent=d.mining?(d.pool?"Mining on "+d.pool:"Solo: whole blocks to your wallet"):MODE=="pool"?(($("poolIn").value||A.host_pool)?"Pool mode: press Start":"Pool mode: press Start (official pool: fizzycoin-cpu.ddns.net:8655)"):"Solo: whole blocks to your wallet";
   OWN=d.owner_threads;$("thMax").textContent=d.cpus;$("thStdN").textContent=d.standard_threads;
   if(!thBusy)$("thNum").textContent=d.owner_threads;
   $("thRun").textContent=d.mining?(d.threads||"starting")+" threads"+(d.threads&&d.threads!=d.owner_threads?" (→ "+d.owner_threads+")":""):"stopped · "+d.owner_threads+" on Start";

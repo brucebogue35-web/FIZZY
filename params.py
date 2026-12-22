@@ -31,8 +31,11 @@ GENESIS_TIME = 1797759046
 GENESIS_MSG = '2026-12-20 FIZZHASH'
 DEV_ADDRESS = 'FZY6057dc595a7f6084976269c7b8cc3a5349859de7'
 DEV_FEE_BP = 200
-SEEDS = ['http://118.82.235.248:8645']
+SEEDS = ['http://fizzycoin-cpu.ddns.net:8645', 'http://118.82.143.142:8645']
 # ===== END LAUNCH BLOCK =====
+
+# Official FIZZY pool (not a chain rule - miners can still choose solo or any other pool)
+OFFICIAL_POOL = "http://fizzycoin-cpu.ddns.net:8655"
 
 # ===== FIZZY LAW =====
 # On mainnet these two fees are law: exactly 2% and 2%. They are written into the genesis block itself

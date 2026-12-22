@@ -393,7 +393,18 @@ class Chain:
         return added, err
 
     def replace(self, new):
+        """Switch to a heavier chain. v2.1.1: payments from our replaced blocks go back in the queue (the new chain
+        confirms them again) instead of disappearing. Returns False if our chain caught up meanwhile."""
         with self.lock:
+            if new.work <= self.work:
+                return False
+            fork = 0
+            while (fork < min(len(self.blocks), len(new.blocks))
+                   and self.blocks[fork]["hash"] == new.blocks[fork]["hash"]):
+                fork += 1
+            for b in self.blocks[fork:]:
+                for t in b["txs"][1:]:
+                    self.mempool.setdefault(txid(t).hex(), t)       # already in the new chain or not payable: purged below
             self.blocks, self.bal, self.nonce, self.work = new.blocks, new.bal, new.nonce, new.work
             self.algo_heights = new.algo_heights
             if self.path:
@@ -401,6 +412,7 @@ class Chain:
                     for b in self.blocks[1:]:
                         f.write(json.dumps(b) + "\n")
             self._purge_mempool()
+            return True
 
     def account(self, address):
         with self.lock:
@@ -520,10 +532,7 @@ def full_replay(chain, peer):
     except Exception:
         return False
     apply_from(new, peer, fp + 1, info.get("work", 0))
-    if new.work > chain.work:
-        chain.replace(new)
-        return True
-    return False
+    return chain.replace(new)              # only switches if the new chain is still heavier
 
 
 def sync_from(chain, peer, info=None):
@@ -757,6 +766,11 @@ class Node:
                          seen=round(now - st["last_seen"], 1) if st.get("last_seen") else None)
                 out.append(e)
                 if st.get("node_id"):
+                    if st["node_id"] in ids:                # same node under two addresses (name + IP): list it once
+                        if st["ok"] and not ids[st["node_id"]]["connected"]:
+                            ids[st["node_id"]].update(e)
+                        out.pop()
+                        continue
                     ids[st["node_id"]] = e
             for nid, v in sorted(self.inbound.items(), key=lambda kv: kv[1]["ip"]):
                 live = now - v["last_seen"] <= INBOUND_TIMEOUT

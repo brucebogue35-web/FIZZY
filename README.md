@@ -2,7 +2,7 @@
 
 A CPU-only proof-of-work cryptocurrency with two independent mining algorithms: **RandomX (rx/0)** and **FIZZYHASH**.
 
-**Current release: 2.1.0** - pool mining, faster syncing, one-screen FIZZY HQ dashboard.
+**Current release: 2.1.1** - new seed node and official pool address, and payments survive a chain reorg.
 
 | | |
 |---|---|
@@ -17,6 +17,7 @@ A CPU-only proof-of-work cryptocurrency with two independent mining algorithms: 
 | Signatures | Ed25519, mainnet-bound |
 | Wallet encryption | ChaCha20-Poly1305 + scrypt |
 | Node port | 8645 |
+| Official pool | `http://fizzycoin-cpu.ddns.net:8655` |
 | Pool port | 8655 (`POOL.bat`) |
 | Mining threads | Standard: all CPU threads minus 2 (e.g. 16-thread CPU mines with 14) |
 
@@ -27,24 +28,28 @@ A CPU-only proof-of-work cryptocurrency with two independent mining algorithms: 
 ## Quick start (Windows 10/11)
 
 1. Install Python 3.12 from python.org (tick *Add python.exe to PATH*).
-2. Download `FIZZY-2.1.0-mainnet.zip` from Releases and check its SHA-256 (see `FIZZY-2.1.0-mainnet.zip.sha256.txt` next to the download).
+2. Download `FIZZY-2.1.1-mainnet.zip` from Releases and check its SHA-256 (see `FIZZY-2.1.1-mainnet.zip.sha256.txt` next to the download).
 3. Unzip, run `SETUP.bat` once.
 4. Run `START FIZZY.bat`. It makes a password-protected wallet and opens the FIZZY HQ dashboard.
-5. Choose **Solo** or **Pool** (paste the pool address and press Save), then press **Start**.
+5. Choose **Solo** or **Pool** (an empty pool box = the official pool), then press **Start**.
+
+Website: https://brucebogue35-web.github.io/fizzy/
 
 ## Verify your download
 
 `VERIFY.bat` checks every program file against `MANIFEST.sha256` and shows who signed it.
-Genuine releases from 1.0.4 on (including 2.1.0) are signed by `FZYe3881b72f7d8de5023518f16eb5d0f1ac69aeaeb` (1.0.0 to 1.0.3 were signed by `FZY6057dc595a7f6084976269c7b8cc3a5349859de7`).
+Genuine releases from 1.0.4 on (including 2.1.1) are signed by `FZYe3881b72f7d8de5023518f16eb5d0f1ac69aeaeb` (1.0.0 to 1.0.3 were signed by `FZY6057dc595a7f6084976269c7b8cc3a5349859de7`).
 
 ## Run a public node
 
 Forward TCP 8645 to your PC, run `FIREWALL.bat` once, then `SEEDNODE.bat`.
 
-## Mine on a pool
+## Mine on the official pool
 
-In FIZZY HQ press **Pool**, paste the pool address (for example `http://118.82.235.248:8655`), press **Save**, then **Start**.
-Or run `MINE.bat` and type the pool address when asked. The pool's web page (open the pool address in a browser)
+Official FIZZY pool: **`http://fizzycoin-cpu.ddns.net:8655`**
+
+In FIZZY HQ press **Pool** and **Start** (an empty pool box means the official pool), or paste another pool address and press **Save**.
+Or run `MINE.bat` and press Enter for the official pool (S = solo). The pool's web page (open the pool address in a browser)
 shows your hashrate, balance and payouts.
 
 ## Run a pool
@@ -85,4 +90,5 @@ finds its fork point with one request. Older 1.0.x nodes still sync with 2.1 nod
 | `fizzy_verify.py` | Release integrity check |
 | `test_all.py` | Full self-test |
 
-Seed node: `http://118.82.235.248:8645`
+Seed node: `http://fizzycoin-cpu.ddns.net:8645` (backup `http://118.82.143.142:8645`)  
+Official pool: `http://fizzycoin-cpu.ddns.net:8655`

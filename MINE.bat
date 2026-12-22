@@ -18,8 +18,11 @@ if exist mine_pool.txt set /p POOL=<mine_pool.txt
 if exist mine_pool.txt goto havepool
 echo.
 echo Solo or pool? Solo = you keep whole blocks. Pool = smaller, steadier payouts.
-echo Press Enter for solo, or type a pool address, e.g. http://118.82.235.248:8655
+echo Official FIZZY pool: http://fizzycoin-cpu.ddns.net:8655
+echo Press Enter for the official pool, type S for solo, or type another pool address.
 set /p POOL=Pool:
+if "%POOL%"=="" set POOL=http://fizzycoin-cpu.ddns.net:8655
+if /i "%POOL%"=="S" set POOL=
 if "%POOL%"=="" (>mine_pool.txt echo.) else (>mine_pool.txt echo %POOL%)
 :havepool
 set POOLARG=

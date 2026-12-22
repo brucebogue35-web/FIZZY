@@ -1,0 +1,14 @@
+[b]FIZZY 2.1.1 released - please update[/b]
+
+[b]Website:[/b] https://brucebogue35-web.github.io/fizzy/
+[b]Official pool:[/b] http://fizzycoin-cpu.ddns.net:8655
+[b]Seed node:[/b] http://fizzycoin-cpu.ddns.net:8645
+
+[list]
+[li]The seed node moved on 22 December 2026. Older versions still look for the old address and can end up on a separate chain. 2.1.1 has the new address built in.[/li]
+[li]The official pool is built in: choose Pool in FIZZY HQ and leave the box empty, or press Enter in MINE.bat.[/li]
+[li]Payments in a block that loses to a heavier chain now go back in the queue and confirm again, instead of disappearing.[/li]
+[/list]
+
+Consensus, genesis and the 2% / 2% fees are unchanged. Coins and wallets are safe.
+Signed by FZYe3881b72f7d8de5023518f16eb5d0f1ac69aeaeb (run VERIFY.bat)
