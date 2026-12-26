@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE)
 sys.path.insert(0, HERE)
 import params as P
+import fizzy_notice
 
 DASH_PORT = 8650
 NODE_URL = "http://127.0.0.1:%d" % P.RPC_PORT
@@ -231,6 +232,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(status())
         if self.path == "/api/peers":
             return self.send(netpeers())
+        if self.path == "/api/upgrade":
+            return self.send(fizzy_notice.shared().get())
         if self.path in ("/", "/index.html"):
             return self.send(open(os.path.join(HERE, "fizzy_minedash.html"), "rb").read(), 200, "text/html; charset=utf-8")
         self.send({"error": "unknown"}, 404)
@@ -260,6 +263,7 @@ def main():
         return
     print("FIZZY mining dashboard: http://127.0.0.1:%d/" % DASH_PORT)
     print("Keep this window open. Close it to stop the dashboard, the node and the miner.")
+    fizzy_notice.shared().start(fizzy_notice.print_sign)          # 2.2.2: upgrade sign when out of date
     if "--no-browser" not in sys.argv:
         threading.Timer(1.0, lambda: webbrowser.open("http://127.0.0.1:%d/" % DASH_PORT)).start()
     try:

@@ -1,4 +1,4 @@
-"""FIZZY HQ: the full control dashboard (2.1).
+"""FIZZY HQ: the full control dashboard and admin panel (2.2).
 Mining control (solo or pool), live hashrate, CPU/RAM, chain sync progress, pool stats, node/chain/peers,
 wallet (balance, send, history), explorer search, mempool, earnings, security and logs - all on one screen.
 Open http://127.0.0.1:8650/  (only this computer can reach it)."""
@@ -17,6 +17,7 @@ from fizzy_minedash import S, LOG, HERE, DASH_PORT, get, do_start, do_stop, stat
 import params as P
 
 from fizzy_version import VERSION
+import fizzy_notice
 
 HIST = []          # (time, H/s) samples for the chart, longer than the miner's own history
 SEC = {"checked": 0}
@@ -268,9 +269,133 @@ def chain_view(addr):
                                  amount=t["amount"] / P.COIN * (-1 if t.get("from") == addr else 1),
                                  other=t.get("from") if t.get("to") == addr else t.get("to")))
     gaps = [rows[i]["t"] - rows[i - 1]["t"] for i in range(1, len(rows))]
-    return dict(info=info, blocks=rows[::-1], mytx=mytx[::-1][:25], gaps=gaps[-40:],
+    nethash = {}
+    for algo in ("rx", "fizzy"):                 # measured: work in the window / time it took (needs 3+ blocks)
+        r = [x for x in rows if x["algo"] == algo]
+        span = r[-1]["t"] - r[0]["t"] if len(r) >= 3 else 0
+        nethash[algo] = dict(measured=sum(x["diff"] for x in r[1:]) / span if span > 0 else None,
+                             target=(info["diffs"][algo] / P.BLOCK_TIME), blocks=len(r))
+    return dict(info=info, blocks=rows[::-1], mytx=mytx[::-1][:25], gaps=gaps[-40:], nethash=nethash,
+                diffs=[[x["h"], x["algo"], x["diff"]] for x in rows],
                 avg_gap=sum(gaps) / len(gaps) if gaps else 0, supply=supply_at(h),
                 next_halving=P.HALVING - h % P.HALVING, mempool=get("/mempool")[:30])
+
+
+# ---------- admin view (2.2: everything the person running FIZZY needs, in one place) ----------
+LINKS = dict(website="https://brucebogue35-web.github.io/fizzy/", github="https://github.com/brucebogue35-web/FIZZY",
+             releases="https://github.com/brucebogue35-web/FIZZY/releases",
+             bitcointalk="https://bitcointalk.org/index.php?topic=5603491.0")
+ADMINV = {"pool_t": 0, "pool": None, "dns_t": 0, "dns": {}, "bal_t": 0, "bal": {}}
+HQ_SINCE = time.time()
+
+
+def tail(name, lines=40, size=16384):
+    """Last lines of a log file next to the program (read from the end, so big logs cost nothing)."""
+    try:
+        with open(os.path.join(HERE, name), "rb") as f:
+            f.seek(0, 2)
+            n = f.tell()
+            f.seek(max(0, n - size))
+            txt = f.read().decode("utf-8", "replace")
+        return [l for l in txt.replace("\r", "").split("\n") if l.strip()][-lines:]
+    except OSError:
+        return []
+
+
+def _bg(key, every, fn):
+    """Run fn() in the background at most every <every> seconds; return the last result (never blocks the page)."""
+    if time.time() - ADMINV[key + "_t"] > every:
+        ADMINV[key + "_t"] = time.time()
+
+        def run():
+            try:
+                ADMINV[key] = fn()
+            except Exception as e:
+                ADMINV[key] = {"error": str(e)[:120]}
+        threading.Thread(target=run, daemon=True).start()
+    return ADMINV[key]
+
+
+def _pool_admin():
+    import urllib.request
+    if not pool_up(timeout=1):
+        return None
+    with urllib.request.urlopen(LOCAL_POOL + "/pool/admin", timeout=4) as r:
+        return json.loads(r.read())
+
+
+def _dns():
+    import socket
+    import urllib.parse
+    out = {}
+    for u in sorted({P.OFFICIAL_POOL} | set(P.SEEDS)):
+        h = urllib.parse.urlsplit(u).hostname
+        if h and not h.replace(".", "").isdigit():
+            try:
+                out[h] = socket.gethostbyname(h)
+            except OSError:
+                out[h] = ""
+    return out
+
+
+def _balances(addrs):
+    out = {}
+    for a in addrs:
+        if a:
+            try:
+                out[a] = get("/balance/" + a, timeout=2).get("balance")
+            except Exception:
+                out[a] = None
+    return out
+
+
+def admin_view(st):
+    pa = _bg("pool", 5, _pool_admin)
+    pool_addr = (pa or {}).get("address") or ""
+    bal = _bg("bal", 8, lambda: _balances([P.DEV_ADDRESS, pool_addr]))
+    hosted = POOLP["proc"]
+    return dict(
+        pool=pa, dns=_bg("dns", 120, _dns), links=LINKS, hq_uptime=int(time.time() - HQ_SINCE),
+        dev=dict(address=P.DEV_ADDRESS, balance=bal.get(P.DEV_ADDRESS)),
+        pool_wallet=dict(address=pool_addr, balance=bal.get(pool_addr) if pool_addr else None),
+        pool_proc=bool(hosted and hosted.poll() is None),
+        official=dict(pool=P.OFFICIAL_POOL, seeds=P.SEEDS, signer=P.OFFICIAL_SIGNER,
+                      checkpoints=sorted(P.CHECKPOINTS), max_reorg=P.MAX_REORG, genesis_msg=P.GENESIS_MSG,
+                      genesis_time=P.GENESIS_TIME, ports=dict(node=P.RPC_PORT, pool=8655, hq=DASH_PORT)),
+        logs=dict(node=tail("node.log"), pool=tail("pool.log")), fleet=fleet(pa))
+
+
+def fleet(pa):
+    """2.2.2: every node and every miner in ONE list for the admin page, each with its FIZZY version and
+    whether it needs to upgrade. Nodes come from this PC's node (connected peers), miners from the pool."""
+    up = fizzy_notice.shared().get()
+    latest = up["latest"]
+    rows = [dict(kind="node", name="This PC (your node)", where="127.0.0.1:%d" % P.RPC_PORT, version=VERSION,
+                 outdated=up["outdated"], online=MD.node_up(), info="", last=0)]
+    np = MD.netpeers() or {}
+    for p in np.get("peers", []):
+        v = str(p.get("version") or "")
+        rows.append(dict(kind="node", name="Node (%s)" % {"out": "we connect", "in": "connects to us",
+                                                           "both": "both ways"}.get(p.get("dir"), p.get("dir", "")),
+                         where=p.get("addr", ""), version=v or "unknown",
+                         outdated=bool(p.get("connected")) and fizzy_notice.is_older(v or "0", latest),
+                         online=bool(p.get("connected")),
+                         info="height %s" % p.get("height", "-"), last=p.get("seen")))
+    for m in np.get("solo_miners", []):
+        v = m.get("version") or "older"
+        rows.append(dict(kind="miner", name="Solo miner (%s)" % ("RandomX" if m.get("algo") == "rx" else "FIZZYHASH"),
+                         where=m.get("address", ""), ip=m.get("ip", ""), version=v,
+                         outdated=fizzy_notice.is_older(v if v != "older" else "0", latest),
+                         online=bool(m.get("online")), info="solo on your node", last=m.get("seen")))
+    for c in (pa or {}).get("computers", []):
+        hr = sum((c.get("hashrate") or {}).values())
+        rows.append(dict(kind="miner", name=c.get("name", ""), where=c.get("address", ""), ip=c.get("ip", ""),
+                         version=c.get("version", ""), outdated=bool(c.get("outdated")), online=bool(c.get("online")),
+                         info="%.0f H/s" % hr, last=c.get("last")))
+    return dict(rows=rows, latest=latest,
+                nodes=sum(1 for r in rows if r["kind"] == "node" and r["online"]),
+                miners=sum(1 for r in rows if r["kind"] == "miner" and r["online"]),
+                outdated=sum(1 for r in rows if r["online"] and r["outdated"]))
 
 
 def full():
@@ -287,12 +412,17 @@ def full():
     st["ram"] = ram()
     st["security"] = security()
     st["version"] = VERSION
+    st["upgrade"] = fizzy_notice.shared().get()
     try:
         st["sync"] = get("/syncstatus", timeout=2)
     except Exception:
         st["sync"] = None
     st["poolv"] = pool_view(st.get("address", ""))
     st["auto"] = auto()
+    try:
+        st["admin"] = admin_view(st)
+    except Exception as e:
+        st["admin"] = {"error": str(e)[:200]}
     st["pool_hosted"] = dict(on=st["auto"]["host_pool"], up=pool_up(timeout=0.5))
     st["params"] = dict(tx_fee=P.TX_FEE_BP / 100, network=P.NETWORK, dev_fee=P.DEV_FEE_BP / 100, block_time=P.BLOCK_TIME, reward=P.REWARD / P.COIN, halving=P.HALVING, retarget=P.RETARGET,
                         min_fee=P.MIN_FEE / P.COIN, ticker=P.TICKER, rpc_port=P.RPC_PORT)
@@ -376,6 +506,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(full())
         if path == "/api/peers":
             return self.send(MD.netpeers())
+        if path == "/api/upgrade":
+            return self.send(fizzy_notice.shared().get())
         if path == "/api/search":
             from urllib.parse import parse_qs
             return self.send(search(parse_qs(qs).get("q", [""])[0]))
@@ -429,6 +561,22 @@ class H(BaseHTTPRequestHandler):
             POOLV.update(t=0, data=None)
             MD.log("POOL set to %s" % (u or "none (solo)"))
             return self.send({"ok": True, "url": u})
+        if self.path == "/api/poolrestart":
+            p = POOLP["proc"]
+            if not auto()["host_pool"]:
+                return self.send({"ok": False, "msg": "Tick Host my pool first"})
+            if p and p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(10)
+                except Exception:
+                    p.kill()
+            elif pool_up():
+                return self.send({"ok": False, "msg": "The pool was started by POOL.bat - restart it from its own window"})
+            MD.log("POOL restarted by owner (payouts need unlocking again)")
+            threading.Thread(target=ensure_pool, daemon=True).start()
+            ADMINV["pool_t"] = 0
+            return self.send({"ok": True})
         if self.path == "/api/stop":
             do_stop()
             return self.send({"ok": True})
@@ -471,6 +619,7 @@ def main():
     print("FIZZY HQ: http://127.0.0.1:%d/" % DASH_PORT)
     print("Keep this window open. Close it to stop the dashboard, the node and the miner.")
     threading.Thread(target=startup, daemon=True).start()
+    fizzy_notice.shared().start(fizzy_notice.print_sign)          # 2.2.2: upgrade sign when out of date
     if "--no-browser" not in sys.argv:
         threading.Timer(1.5, lambda: webbrowser.open("http://127.0.0.1:%d/" % DASH_PORT)).start()
     try:

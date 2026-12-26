@@ -16,7 +16,11 @@ v2.2 (security): checkpoints + a maximum reorg depth (stops history being rewrit
 signature cache (an attacker can no longer make the node re-check thousands of signatures per request),
 strict payment format (no padded hex: stops chain bloat and txid tampering), peers that send invalid blocks are
 banned for an hour, peer replies are size-capped, peer addresses from strangers must be public internet
-addresses, and the local-only commands refuse requests from web pages. Consensus rules are unchanged."""
+addresses, and the local-only commands refuse requests from web pages. Consensus rules are unchanged.
+v2.2.2 (protection, same as SHAME COIN and CRIM COIN): genesis lock (a changed copy refuses to start), every saved
+block is fully re-checked at start-up (proof of work included: an edited chain.jsonl is caught), the chain file is
+guarded while the node runs, every 1200th block becomes a local checkpoint, and the chain + pool balances are backed
+up automatically outside the FIZZY folder (lost or edited blocks are restored from it). Consensus rules unchanged."""
 import argparse
 import hashlib
 import json
@@ -31,10 +35,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import fizzy_ed25519 as ed
 import fizzy_guard as G
+import fizzy_protect as PR
 import params as P
 from fizzyhash import fizzy_hash
 import fizzyrx
 from fizzy_version import VERSION as APP_VERSION
+import fizzy_notice
 
 ALGO_NAMES = {1: "fizzy", 2: "rx"}
 ALGO_IDS = {"fizzy": 1, "rx": 2, "fizzyhash": 1, "randomx": 2, "rx/0": 2}
@@ -214,16 +220,55 @@ class Chain:
         self.mempool = {}
         self._reset()
         self.path = os.path.join(datadir, "chain.jsonl") if datadir else None
+        self.auto_path = os.path.join(datadir, "auto_checkpoints.json") if datadir else None
+        self.auto = {}                          # 2.2.2: local checkpoints, height -> block hash (every 1200th block)
         if self.path:
+            PR.check_genesis(self.blocks[0]["hash"])
             os.makedirs(datadir, exist_ok=True)
+            self.auto = self._read_auto()
             if os.path.exists(self.path):
                 self._load_file()
+            self._note_auto()
+
+    # ----- 2.2.2 local checkpoints
+    def _read_auto(self):
+        try:
+            with open(self.auto_path) as f:
+                d = json.load(f)
+            if d.get("genesis") != self.blocks[0]["hash"]:
+                return {}
+            return {int(h): str(v) for h, v in d.get("points", {}).items()
+                    if int(h) > 0 and int(h) % P.AUTO_CHECKPOINT_EVERY == 0 and len(str(v)) == 64}
+        except (OSError, ValueError, AttributeError, TypeError):
+            return {}
+
+    def _note_auto(self):
+        """Note every 1200th block that is now buried deeper than a reorg can reach."""
+        if not self.auto_path:
+            return
+        every, deep, changed = P.AUTO_CHECKPOINT_EVERY, self.height() - P.MAX_REORG, False
+        for h in range(every, deep + 1, every):
+            if h not in self.auto:
+                self.auto[h] = self.blocks[h]["hash"]
+                changed = True
+        if changed:
+            tmp = self.auto_path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(dict(genesis=self.blocks[0]["hash"], every=every,
+                               points={str(h): v for h, v in sorted(self.auto.items())}), f, indent=1)
+            os.replace(tmp, self.auto_path)
+
+    def conflicts_auto(self, blocks):
+        """True if a block list disagrees with one of our local checkpoints."""
+        return any(h < len(blocks) and blocks[h]["hash"] != v for h, v in self.auto.items())
 
     def _load_file(self):
         """Load the saved chain. v2.1: a duplicated line (same block written twice) is skipped, and any other bad
         line stops the load there: the good blocks are kept, the damaged file is backed up and rewritten clean,
-        and the node starts (it gets any missing blocks from its peers) instead of refusing to run."""
-        bad, lines = "", 0
+        and the node starts (it gets any missing blocks from its peers or its backup) instead of refusing to run.
+        v2.2.2: every saved block is fully re-checked, proof of work included, on several CPU threads. Before, the
+        hash written in the file was trusted, so a block edited by hand could be loaded."""
+        bad, lines, todo = "", 0, []
         with open(self.path) as f:
             for line in f:
                 if not line.strip():
@@ -234,14 +279,31 @@ class Chain:
                 except ValueError:
                     bad = "unreadable line %d" % lines
                     break
-                h = blk.get("height") if isinstance(blk, dict) else None
+                if not isinstance(blk, dict):
+                    bad = "line %d is not a block" % lines
+                    break
+                todo.append((lines, blk))
+        if len(todo) > 2000:
+            print("Checking %d saved blocks (proof of work included)..." % len(todo), flush=True)
+        seen, now = set(), time.time() + 10 ** 9
+        for i in range(0, len(todo), 256):
+            part = [b for _, b in todo[i:i + 256]]
+            hashes = hash_blocks(part)
+            stop = False
+            for (ln, blk), hh in zip(todo[i:i + 256], hashes):
+                h = blk.get("height")
                 if isinstance(h, int) and 0 < h <= self.height() and self.blocks[h]["hash"] == blk.get("hash"):
                     bad = bad or "duplicate"                # same block written twice: skip it
                     continue
-                ok, err = self._add(blk, time.time() + 10 ** 9, persist=False, trusted=True)
-                if not ok:
-                    bad = "line %d: %s" % (lines, err)
+                if hh is None or hh.hex() != blk.get("hash"):
+                    bad, stop = "line %d: block was edited (its contents do not match its hash)" % ln, True
                     break
+                ok, err = self._add(blk, now, persist=False, prehash=hh)
+                if not ok:
+                    bad, stop = "line %d: %s" % (ln, err), True
+                    break
+            if stop:
+                break
         if bad:
             backup = self.path + ".damaged-%d" % int(time.time())
             try:
@@ -362,7 +424,7 @@ class Chain:
                 hh = pow_hash(H["version"], hdr)
             if len(hh) != 32 or int.from_bytes(hh, "big") > target_of(H["diff"]):
                 return False, "insufficient work", None
-            cp = P.CHECKPOINTS.get(h)
+            cp = P.CHECKPOINTS.get(h) or self.auto.get(h)
             if cp and hh.hex() != cp:
                 return False, "checkpoint mismatch at height %d (not the real FIZZY chain)" % h, None
             bal, nonce, fees = dict(self.bal), dict(self.nonce), 0
@@ -397,6 +459,8 @@ class Chain:
             elif persist and self.path:
                 with open(self.path, "a") as f:
                     f.write(json.dumps(clean) + "\n")
+            if self.auto_path and persist and (len(self.blocks) - 1 - P.MAX_REORG) % P.AUTO_CHECKPOINT_EVERY == 0:
+                self._note_auto()
             return True, clean["hash"]
 
     def submit(self, blk):
@@ -436,6 +500,9 @@ class Chain:
         with self.lock:
             if new.work <= self.work:
                 return False
+            if self.conflicts_auto(new.blocks):    # 2.2.2: never give up a block this node has checkpointed
+                print("WARNING: refused a chain that conflicts with a local checkpoint", flush=True)
+                return False
             fork = 0
             while (fork < min(len(self.blocks), len(new.blocks))
                    and self.blocks[fork]["hash"] == new.blocks[fork]["hash"]):
@@ -449,6 +516,7 @@ class Chain:
                 with open(self.path, "w") as f:
                     for b in self.blocks[1:]:
                         f.write(json.dumps(b) + "\n")
+            self._note_auto()
             self._purge_mempool()
             return True
 
@@ -607,6 +675,9 @@ def full_replay(chain, peer):
     if P.CHECKPOINTS and fp < max(P.CHECKPOINTS) <= chain.height():
         ban(peer, "chain conflicts with a checkpoint")
         return False
+    if chain.auto and fp < max(chain.auto):  # 2.2.2: local checkpoints (every 1200th block) are never rewritten
+        ban(peer, "chain conflicts with a local checkpoint")
+        return False
     new = Chain(None)
     with chain.lock:
         mine = chain.blocks[1:fp + 1]
@@ -657,9 +728,12 @@ def norm_url(url):
 
 
 class Node:
-    def __init__(self, datadir, peers, port=P.RPC_PORT, public=False):
+    def __init__(self, datadir, peers, port=P.RPC_PORT, public=False, backup_dir=None):
         self.chain = Chain(datadir)
         self.genesis = self.chain.blocks[0]["hash"]
+        self.protect = PR.Protector(self.chain, backup_dir, hash_blocks) if (backup_dir and datadir) else None
+        if self.protect:
+            self.protect.restore()
         self.node_id = "%016x" % random.getrandbits(64)     # new each start; spots connections to ourselves
         self.port, self.public = port, public
         self.lock = threading.Lock()
@@ -678,6 +752,7 @@ class Node:
                 self.peers.setdefault(u, dict(ok=False, fails=0, height=-1))
         self.wake = threading.Event()
         self.last_pex = 0
+        self.solo = {}          # 2.2.2: (ip, address) -> {"version","last","algo"} solo miners asking this node for work
         self.inbound = {}       # node_id -> {"ip","port","height","version","last_seen","public"} (nodes that say hello to us)
         self.callback_tried = {}
         self.probing = set()
@@ -871,8 +946,13 @@ class Node:
                                 dir="in", connected=True, height=v["height"], version=v["version"], ping_ms=None,
                                 seed=False, seen=round(now - v["last_seen"], 1)))
         out.sort(key=lambda e: (not e["connected"], e["addr"]))
+        with self.lock:
+            solo = [dict(ip=k[0], address=k[1], version=v["version"] or "older", algo=v["algo"],
+                         seen=round(now - v["last"], 1), online=now - v["last"] < 180)
+                    for k, v in self.solo.items() if now - v["last"] < 86400]
+        solo.sort(key=lambda m: m["seen"])
         return dict(node_id=self.node_id, height=self.chain.height(), public=self.public, port=self.port,
-                    version=NET_VERSION, refresh=PEER_REFRESH, peers=out,
+                    version=NET_VERSION, refresh=PEER_REFRESH, peers=out, solo_miners=solo,
                     connected=sum(1 for e in out if e["connected"]))
 
     def _probe_once(self, url):
@@ -1028,13 +1108,24 @@ def make_handler(node):
                                 diff=unpack_header(bytes.fromhex(t["header"]))["diff"],
                                 diffs={"fizzy": chain.next_diff(1), "rx": chain.next_diff(2)},
                                 mempool=len(chain.mempool), peers=node.good_peers(), genesis=node.genesis,
-                                node_id=node.node_id, version=NET_VERSION))
+                                node_id=node.node_id, version=NET_VERSION, upgrade=fizzy_notice.shared().get()))
+            elif path == "/upgrade":
+                self._send(fizzy_notice.shared().get())
             elif path == "/work":
                 if not valid_address(q.get("address", "")):
                     return self._send(dict(error="bad address"), 400)
                 algo = ALGO_IDS.get(q.get("algo", "fizzy").lower())
                 if not algo:
                     return self._send(dict(error="unknown algo, use fizzy or rx"), 400)
+                v = str(q.get("v", ""))[:12]
+                if q.get("pool") != "1":         # 2.2.2: remember solo miners for the owner's admin page (not pools)
+                    with node.lock:
+                        node.solo[(self.client_address[0], q["address"])] = dict(
+                            version=v if fizzy_notice.vtuple(v) != (0,) else "", last=time.time(),
+                            algo=q.get("algo", "")[:8])
+                        if len(node.solo) > 2000:
+                            for k in sorted(node.solo, key=lambda k: node.solo[k]["last"])[:500]:
+                                del node.solo[k]
                 self._send(chain.template(q["address"], algo))
             elif path == "/blocks":
                 try:
@@ -1073,6 +1164,10 @@ def make_handler(node):
                 self._send(list(chain.mempool.values()))
             elif path == "/peers":
                 self._send(dict(peers=node.good_peers()))
+            elif path == "/protection":                # 2.2.2: genesis, checkpoints and backup report
+                if not G.local_request(self, node.port):
+                    return self._send(dict(error="local only"), 403)
+                self._send(node.protect.audit() if node.protect else dict(ok=None, backups="off"))
             elif path == "/netpeers":
                 if not G.local_request(self, node.port):
                     return self._send(dict(error="local only"), 403)
@@ -1150,6 +1245,8 @@ def main():
     ap.add_argument("--parent", type=int, default=0, help=argparse.SUPPRESS)
     ap.add_argument("--peers", nargs="*", default=[], help="peer node URLs, e.g. http://192.168.1.20:8645")
     ap.add_argument("--no-seeds", action="store_true", help="do not connect to the built-in seed nodes")
+    ap.add_argument("--backup-dir", default=None, help="where automatic backups go (default: <user folder>/FIZZY_BACKUPS)")
+    ap.add_argument("--no-backup", action="store_true", help="turn automatic backups off")
     a = ap.parse_args()
     if not a.no_seeds:
         a.peers = list(a.peers) + [s for s in P.SEEDS if s.rstrip("/") not in
@@ -1158,6 +1255,7 @@ def main():
         import fizzy_cpu
         fizzy_cpu.watch_parent(a.parent)
     check_law()
+    PR.check_genesis(make_genesis()["hash"])
     lock_datadir(a.datadir)
     if a.host != "127.0.0.1" and os.name == "nt":
         try:                                   # public node: keep Windows awake while it runs
@@ -1165,7 +1263,11 @@ def main():
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
         except Exception:
             pass
-    node = Node(a.datadir, a.peers, a.port, public=a.host not in ("127.0.0.1", "localhost"))
+    backup_dir = None
+    if not a.no_backup:
+        official = P.NETWORK == "mainnet" and make_genesis()["hash"] == getattr(P, "MAINNET_GENESIS_HASH", "")
+        backup_dir = a.backup_dir or (PR.default_dir() if official or os.environ.get("FIZZY_BACKUP_DIR") else None)
+    node = Node(a.datadir, a.peers, a.port, public=a.host not in ("127.0.0.1", "localhost"), backup_dir=backup_dir)
     server, warned = None, False
     while server is None:                      # another FIZZY node (e.g. HQ's) already has the port: wait for it
         try:
@@ -1178,12 +1280,24 @@ def main():
             time.sleep(10)
     threading.Thread(target=node.sync_loop, daemon=True).start()
     threading.Thread(target=node.peer_loop, daemon=True).start()
+    if node.protect:
+        def protect_loop():
+            while True:
+                node.protect.run_once()
+                time.sleep(P.BACKUP_EVERY)
+        threading.Thread(target=protect_loop, daemon=True).start()
     print("FIZZY %s node: height %d, %d known peers, listening on %s:%d" % (P.NETWORK, node.chain.height(),
                                                                            len(node.all_peers()), a.host, a.port), flush=True)
     if not node.public:
         print("Local-only mode: other nodes cannot connect in. Use --host 0.0.0.0 to accept peers.", flush=True)
     if P.DEV_ADDRESS:
         print("Developer share: %.2f%% of each block subsidy to %s" % (P.DEV_FEE_BP / 100, P.DEV_ADDRESS), flush=True)
+    au = node.protect.audit() if node.protect else None
+    print("Protection: genesis %s, %d official + %d local checkpoints (every %d blocks), reorg limit %d, backups %s"
+          % ("LOCKED" if (au or {}).get("genesis_ok", True) else "WRONG", len(P.CHECKPOINTS), len(node.chain.auto),
+             P.AUTO_CHECKPOINT_EVERY, P.MAX_REORG, ("every %d min to %s" % (P.BACKUP_EVERY // 60, node.protect.dir))
+             if node.protect else "OFF"), flush=True)
+    fizzy_notice.shared().start(fizzy_notice.print_sign)          # 2.2.2: upgrade sign when out of date
     server.serve_forever()
 
 

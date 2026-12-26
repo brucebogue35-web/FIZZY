@@ -39,6 +39,7 @@ import fizzy_guard as G
 import fizzy_node as N
 import fizzy_wallet as W
 from fizzy_version import VERSION
+import fizzy_notice
 
 POOL_PORT = 8655
 SHARE_SECONDS = 15            # vardiff aim: one share per miner every ~15 s
@@ -161,9 +162,13 @@ class Pool:
             data = json.dumps(st)
             self.dirty = False
         tmp = self.state_path + ".tmp"
-        with open(tmp, "w") as f:
-            f.write(data)
-        os.replace(tmp, self.state_path)
+        try:
+            with open(tmp, "w") as f:
+                f.write(data)
+            os.replace(tmp, self.state_path)
+        except OSError:
+            self.dirty = True              # file busy (OneDrive, antivirus): the pool loop tries again in 5 seconds
+            print("pool state not saved yet - trying again", flush=True)
 
     # ---------- chain watching (pool syncing)
     def refresh_tip(self):
@@ -188,7 +193,7 @@ class Pool:
             t = self.templates.get(algo)
             if t and t["height"] == self.tip["height"] + 1 and time.time() - t["made"] < TEMPLATE_REFRESH:
                 return t
-        w = http("%s/work?address=%s&algo=%s" % (self.node, self.address, algo), timeout=10)
+        w = http("%s/work?address=%s&algo=%s&v=%s&pool=1" % (self.node, self.address, algo, VERSION), timeout=10)
         if "error" in w:
             raise RuntimeError(w["error"])
         hdr = bytes.fromhex(w["header"])
@@ -230,15 +235,26 @@ class Pool:
             wk["diff"][algo] = max(MIN_DIFF, min(nd, max(MIN_DIFF, block_diff)))
             wk["vd"][algo] = [now, 0, 0]
 
-    def get_work(self, addr, worker, algo):
+    def get_work(self, addr, worker, algo, ver="", ip=""):
         if not N.valid_address(addr):
             return dict(error="bad address")
         if algo not in ("fizzy", "rx"):
             return dict(error="unknown algo, use fizzy or rx")
         worker = (str(worker) or "default")[:32]
         t = self.template(algo)
+        ver = str(ver or "")[:12]
+        ver = ver if fizzy_notice.vtuple(ver) != (0,) else ""
         with self.lock:
             wk = self._worker(addr, worker)
+            wk["ip"] = str(ip)[:45]
+            wk["ver"] = ver                                   # "" = a miner older than 2.2.2 (it does not say)
+            if not ver and P.NETWORK == "mainnet" and time.time() - wk.get("nudged", 0) > fizzy_notice.CHECK_EVERY:
+                # 2.2.2 upgrade sign for OLD miners: they print "pool error: <text>" in their window, wait 5 seconds
+                # and carry on mining. Once every 10 minutes, so it costs them under 1% of mining time.
+                wk["nudged"] = time.time()
+                latest = fizzy_notice.shared().get()["latest"]
+                return dict(error="*** %s *** your miner is an older version - download v%s from %s" % (
+                    fizzy_notice.message(latest), latest, fizzy_notice.DOWNLOAD))
             self._vardiff(wk, algo, 0, t["diff"])            # lowers a difficulty that has gone a minute without shares
             self.slot = (self.slot + 1) % SLOTS
             hdr = bytearray(t["header"])
@@ -453,6 +469,7 @@ class Pool:
                 self.paid[addr] = self.paid.get(addr, 0) + amt
                 self.payments.append(dict(time=int(time.time()), to=addr, amount=amt, fee=fee, txid=r.get("msg", "")))
                 self.dirty = True
+            self.save()            # record it now: a restart in the next seconds must never pay the same miner twice
             self.payout_note = ""
             print("%s PAID %s FZY to %s (fee %s)" % (time.strftime("%H:%M:%S"), fmt(amt), addr[:14], fmt(fee)), flush=True)
 
@@ -490,7 +507,7 @@ class Pool:
                         stats=dict(self.stats), owed=sum(self.balances.values()) / P.COIN,
                         pending=sum(pending.values()) / P.COIN, paid=sum(self.paid.values()) / P.COIN,
                         blocks=[{k: v for k, v in b.items() if k != "credits"} for b in self.blocks[-15:][::-1]],
-                        payments=self.payments[-15:][::-1])
+                        payments=self.payments[-15:][::-1], upgrade=fizzy_notice.shared().get())
 
     def miner_stats(self, addr):
         with self.lock:
@@ -498,20 +515,78 @@ class Pool:
             ws = {k[1]: v for k, v in self.workers.items() if k[0] == addr}
             rate = {"fizzy": 0.0, "rx": 0.0}
             workers = []
+            latest = fizzy_notice.shared().get()["latest"]
             for name, v in ws.items():
                 r = self._rates(v["samples"], v["first"])
                 for a in rate:
                     rate[a] += r[a]
                 workers.append(dict(name=name, hashrate=r, shares=v["shares"], last=round(now - v["last"], 1),
-                                    diff=v["diff"], online=now - v["last"] < 120))
+                                    diff=v["diff"], online=now - v["last"] < 120,
+                                    version=v.get("ver") or "older",
+                                    outdated=fizzy_notice.is_older(v.get("ver") or "0", latest)))
             pending = sum(b.get("credits", {}).get(addr, 0) for b in self.blocks if b["status"] == "pending")
             window = sum(s[2] for s in self.shares if s[1] == addr)
             allw = sum(s[2] for s in self.shares) or 1
-            return dict(address=addr, hashrate=rate, workers=workers, owed=self.balances.get(addr, 0) / P.COIN,
+            old = [w["name"] for w in workers if w["online"] and w["outdated"]]
+            upgrade = dict(outdated=bool(old), latest=latest, download=fizzy_notice.DOWNLOAD,
+                           message=fizzy_notice.message(latest) if old else "",
+                           detail=("Your mining computer%s %s %s an older FIZZYCOIN. Download v%s from %s and run it." % (
+                               "s" if len(old) > 1 else "", ", ".join(old), "run" if len(old) > 1 else "runs", latest,
+                               fizzy_notice.DOWNLOAD)) if old else "")
+            return dict(address=addr, hashrate=rate, workers=workers, upgrade=upgrade, owed=self.balances.get(addr, 0) / P.COIN,
                         pending=pending / P.COIN, paid=self.paid.get(addr, 0) / P.COIN, share_pct=100.0 * window / allw,
                         payout_min=self.payout_min / P.COIN,
                         payments=[p for p in self.payments if p["to"] == addr][-10:][::-1],
                         blocks=[b["height"] for b in self.blocks if b.get("finder") == addr][-10:][::-1])
+
+    def admin_stats(self):
+        """Everything the pool owner needs on one page (FIZZY HQ on this PC only): every miner, payments, blocks,
+        blocked computers. Not shown to the public."""
+        with self.lock:
+            now = time.time()
+            miners = {}
+            for (addr, name), v in self.workers.items():
+                m = miners.setdefault(addr, dict(address=addr, workers=0, online=0, hashrate={"fizzy": 0.0, "rx": 0.0},
+                                                 shares=0, last=None))
+                r = self._rates(v["samples"], v["first"])
+                for a in r:
+                    m["hashrate"][a] += r[a]
+                m["workers"] += 1
+                m["online"] += 1 if now - v["last"] < 120 else 0
+                m["shares"] += v["shares"]
+                age = round(now - v["last"], 1)
+                m["last"] = age if m["last"] is None else min(m["last"], age)
+            for addr in set(self.balances) | set(self.paid):
+                miners.setdefault(addr, dict(address=addr, workers=0, online=0, hashrate={"fizzy": 0.0, "rx": 0.0},
+                                             shares=0, last=None))
+            allw = sum(s[2] for s in self.shares) or 1
+            win = {}
+            for s in self.shares:
+                win[s[1]] = win.get(s[1], 0) + s[2]
+            pend = {}
+            for b in self.blocks:
+                if b["status"] == "pending":
+                    for a, u in b.get("credits", {}).items():
+                        pend[a] = pend.get(a, 0) + u
+            for a, m in miners.items():
+                m.update(owed=self.balances.get(a, 0) / P.COIN, paid=self.paid.get(a, 0) / P.COIN,
+                         pending=pend.get(a, 0) / P.COIN, share_pct=100.0 * win.get(a, 0) / allw,
+                         blocks=sum(1 for b in self.blocks if b.get("finder") == a))
+            rows = sorted(miners.values(), key=lambda m: (-(m["hashrate"]["rx"] + m["hashrate"]["fizzy"]), -m["owed"]))
+            latest = fizzy_notice.shared().get()["latest"]
+            computers = []                                 # 2.2.2: every mining computer with its FIZZY version
+            for (addr, name), v in self.workers.items():
+                ver = v.get("ver") or ""
+                computers.append(dict(address=addr, name=name, ip=v.get("ip", ""), version=ver or "older",
+                                      outdated=fizzy_notice.is_older(ver or "0", latest),
+                                      online=now - v["last"] < 120, last=round(now - v["last"], 1),
+                                      hashrate=self._rates(v["samples"], v["first"]), shares=v["shares"]))
+            computers.sort(key=lambda c: (not c["online"], c["last"]))
+            return dict(miners=rows[:300], computers=computers[:500], latest=latest, payments=self.payments[-40:][::-1],
+                        blocks=[{k: v for k, v in b.items() if k != "credits"} for b in self.blocks[-40:][::-1]],
+                        blocked=[dict(ip=ip, left=round(t - now)) for ip, t in self.blocked.items() if t > now],
+                        unlock_locked=max(0, round(self.unlock_until - now)), payout_note=self.payout_note,
+                        payouts=bool(self.wallet), address=self.address, stats=dict(self.stats))
 
     # ---------- loops
     def loop(self):
@@ -569,9 +644,16 @@ def make_handler(pool):
                     return self._send(dict(height=pool.tip["height"], hash=pool.tip["hash"]))
                 if path == "/pool/work":
                     return self._send(pool.get_work(q.get("address", ""), q.get("worker", "default"),
-                                                    q.get("algo", "rx").lower()))
+                                                    q.get("algo", "rx").lower(), q.get("v", ""),
+                                                    self.client_address[0]))
+                if path == "/upgrade":
+                    return self._send(fizzy_notice.shared().get())
                 if path == "/pool/stats":
                     return self._send(pool.pool_stats())
+                if path == "/pool/admin":                          # FIZZY HQ on this PC only
+                    if not G.local_request(self, self.server.server_address[1]):
+                        return self._send(dict(error="local only"), 403)
+                    return self._send(pool.admin_stats())
                 if path.startswith("/pool/miner/"):
                     a = path[12:]
                     if not N.valid_address(a):
@@ -646,6 +728,7 @@ def main():
             print("Port %d is in use - another FIZZY pool is running on this PC. Waiting." % a.port, flush=True)
             time.sleep(15)
     threading.Thread(target=pool.loop, daemon=True).start()
+    fizzy_notice.shared().start(fizzy_notice.print_sign)          # 2.2.2: upgrade sign when out of date
     print("FIZZY pool %s on %s:%d - node %s, height %d" % (VERSION, a.host, a.port, a.node, pool.tip["height"]), flush=True)
     print("Pool wallet %s, fee %.2f%%, payout from %s FZY, PPLNS %dx, %d confirmations" % (
         pool.address, a.fee, W.fmt(pool.payout_min), PPLNS_FACTOR, CONFIRM), flush=True)

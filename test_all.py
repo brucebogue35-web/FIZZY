@@ -284,7 +284,7 @@ try:
     procs.append(pool)
     check("2.1 pool starts and follows the node", wait(lambda: get(8664, "/pool/tip")["height"] == get(8661, "/info")["height"]))
     h0 = get(8661, "/info")["height"]
-    job = get(8664, "/pool/work?address=%s&algo=fizzy&worker=test" % w2["address"])
+    job = get(8664, "/pool/work?address=%s&algo=fizzy&worker=test&v=2.2.2" % w2["address"])
     check("2.1 pool job has share + block targets", job.get("job_id") and int(job["target"], 16) >= int(job["block_target"], 16))
     check("2.1 pool rejects an unknown job", not post(8664, "/pool/submit", dict(job_id="nope", nonce=1)).get("ok"))
     subprocess.run([sys.executable, "fizzy_miner.py", "--pool", "http://127.0.0.1:8664", "--address", w2["address"],
@@ -426,6 +426,45 @@ check("2.2 pool unlock locks after %d wrong passwords" % SPool.UNLOCK_TRIES, not
 _pl.unlock_until = 0
 check("2.2 right password works after the lock", _pl.unlock("correct horse battery")[0])
 shutil.rmtree(_wt, ignore_errors=True)
+
+# 2.2.2 upgrade sign: version comes only from the official servers; sign shows when older, goes when upgraded
+import threading as _th
+from http.server import BaseHTTPRequestHandler as _BH, HTTPServer as _HS
+import fizzy_notice as FN
+_srvver = {"v": "2.2.3"}
+
+
+class _VH(_BH):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        b = json.dumps({"version": _srvver["v"]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+
+_vs = _HS(("127.0.0.1", 0), _VH)
+_th.Thread(target=_vs.serve_forever, daemon=True).start()
+_vu = ["http://127.0.0.1:%d/info" % _vs.server_address[1], "http://127.0.0.1:1/info"]   # 2nd one is offline
+check("2.2.2 version compare", FN.is_older("2.2.1", "2.2.2") and not FN.is_older("2.2.2", "2.2.2")
+      and not FN.is_older("2.2.10", "2.2.9") and FN.vtuple("junk") == (0,) and FN.vtuple("2.2.0") == FN.vtuple("2.2"))
+_n = FN.Notice(version="2.2.2", urls=_vu).check()
+check("2.2.2 older copy shows the upgrade sign", _n["outdated"] and _n["latest"] == "2.2.3"
+      and "UPGRADE TO v2.2.3 LATEST" in _n["message"])
+check("2.2.2 upgraded copy: sign gone", not FN.Notice(version="2.2.3", urls=_vu).check()["outdated"])
+check("2.2.2 newer than official: no sign", not FN.Notice(version="2.3.0", urls=_vu).check()["outdated"])
+_srvver["v"] = "<b>99</b>"
+check("2.2.2 junk version from server ignored", not FN.Notice(version="2.2.2", urls=_vu).check()["outdated"])
+check("2.2.2 no official servers reachable: no sign", not FN.Notice(version="1.0", urls=["http://127.0.0.1:1/info"]).check()["outdated"])
+check("2.2.2 testnet has no official servers", FN.official_urls() == [] if P0.NETWORK != "mainnet" else True)
+_vs.shutdown()
+for _f in ("fizzy_hq.html", "fizzy_minedash.html", "explorer.html", "fizzy_pool.html"):
+    check("2.2.2 sign script in " + _f, "function fzyUpgrade(" in open(_f, encoding="utf-8").read())
+check("2.2.2 HQ has the all miners & nodes cell", 'id="flRows"' in open("fizzy_hq.html", encoding="utf-8").read())
 
 # release check: invalid signature and planted code must fail
 import fizzy_verify as SV

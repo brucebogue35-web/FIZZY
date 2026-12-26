@@ -1,0 +1,18 @@
+[b]FIZZY 2.2.2 released - chain protection, please upgrade[/b]
+
+[b]Website:[/b] https://brucebogue35-web.github.io/fizzy/
+[b]Official pool:[/b] http://fizzycoin-cpu.ddns.net:8655
+[b]Seed node:[/b] http://fizzycoin-cpu.ddns.net:8645
+
+FIZZY now has the same protection as SHAME COIN and CRIM COIN:
+[list]
+[li][b]Genesis lock:[/b] a changed copy (dev address, fees, launch settings) refuses to start.[/li]
+[li][b]Tamper-proof blocks:[/b] every saved block is re-checked at start-up, proof of work included. Edited chain files are caught and repaired.[/li]
+[li][b]File guard:[/b] the chain file is checked every 10 minutes and repaired if changed.[/li]
+[li][b]Checkpoints every 1200 blocks[/b], plus a new official checkpoint at block 150. Reorgs deeper than 50 blocks are refused.[/li]
+[li][b]Automatic backups[/b] of the chain and pool balances every 10 minutes, daily copies kept 14 days. Lost blocks restore themselves.[/li]
+[li][b]Program-file lock[/b] (LOCK_FIZZY.bat) and a one-click PROTECTION.bat report.[/li]
+[/list]
+
+Consensus, genesis and the 2% / 2% fees are unchanged. Coins and wallets are safe. Works alongside older nodes.
+Signed by FZYe3881b72f7d8de5023518f16eb5d0f1ac69aeaeb (run VERIFY.bat, it should say OFFICIAL)

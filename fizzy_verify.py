@@ -24,7 +24,7 @@ if HERE not in sys.path:
 import fizzy_crypto as C
 MANIFEST = os.path.join(HERE, "MANIFEST.sha256")
 SIGFILE = os.path.join(HERE, "MANIFEST.sig")
-EXTS = (".py", ".pyd", ".c", ".cpp", ".sh", ".dll", ".so", ".html", ".bat", ".txt", ".md")
+EXTS = (".py", ".pyd", ".c", ".cpp", ".sh", ".dll", ".so", ".html", ".bat", ".txt", ".md", ".ps1")   # 2.2.2: + .ps1 (file lock)
 SKIP = {"MANIFEST.sha256", "MANIFEST.sig", "peers.txt", "node.txt", "node.log", "pool.txt", "mine_pool.txt"}
 
 

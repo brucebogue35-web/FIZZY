@@ -4,7 +4,7 @@
 
 A CPU-only proof-of-work cryptocurrency with two independent mining algorithms: **RandomX (rx/0)** and **FIZZYHASH**.
 
-**Current release: 2.2.0** - security release: checkpoints and a reorg limit against 51% attacks, chain-bloat and DoS fixes, browser protection for HQ, the node and the pool, and a stricter VERIFY.bat.
+**Current release: 2.2.2** - chain protection: genesis lock, tamper-proof blocks, checkpoints every 1200 blocks, automatic backups and a program-file lock. Includes 2.2.1 (admin dashboard, pool payment fix) and the 2.2.0 security update: checkpoints and a reorg limit against 51% attacks, chain-bloat and DoS fixes, browser protection for HQ, the node and the pool, and a stricter VERIFY.bat.
 
 | | |
 |---|---|
@@ -30,7 +30,7 @@ A CPU-only proof-of-work cryptocurrency with two independent mining algorithms: 
 ## Quick start (Windows 10/11)
 
 1. Install Python 3.12 from python.org (tick *Add python.exe to PATH*).
-2. Download `FIZZY-2.2.0-mainnet.zip` from Releases and check its SHA-256 (see `FIZZY-2.2.0-mainnet.zip.sha256.txt` next to the download).
+2. Download `FIZZY-2.2.2-mainnet.zip` from Releases and check its SHA-256 (see `FIZZY-2.2.2-mainnet.zip.sha256.txt` next to the download).
 3. Unzip, run `SETUP.bat` once.
 4. Run `START FIZZY.bat`. It makes a password-protected wallet and opens the FIZZY HQ dashboard.
 5. Choose **Solo** or **Pool** (an empty pool box = the official pool), then press **Start**.
@@ -40,7 +40,7 @@ Website: https://brucebogue35-web.github.io/fizzy/
 ## Verify your download
 
 `VERIFY.bat` checks every program file against `MANIFEST.sha256` and shows who signed it.
-Genuine releases from 1.0.4 on (including 2.2.0) are signed by `FZYe3881b72f7d8de5023518f16eb5d0f1ac69aeaeb` (1.0.0 to 1.0.3 were signed by `FZY6057dc595a7f6084976269c7b8cc3a5349859de7`).
+Genuine releases from 1.0.4 on (including 2.2.2) are signed by `FZYe3881b72f7d8de5023518f16eb5d0f1ac69aeaeb` (1.0.0 to 1.0.3 were signed by `FZY6057dc595a7f6084976269c7b8cc3a5349859de7`).
 
 ## Run a public node
 
@@ -72,6 +72,29 @@ A watchdog in HQ restarts any of them that stops.
 | Share difficulty | Per computer, aims for one share every ~15 s; every share is checked with the real hash |
 | Stale work | Pool and miners check the chain tip every second and switch to new work at once |
 
+## Chain protection (2.2.2)
+
+| | |
+|---|---|
+| Genesis lock | A mainnet node refuses to start unless its genesis is `e3c01719...` (it holds the dev address and the 2% / 2% fee law) |
+| Tamper-proof blocks | Every saved block is fully re-checked at start-up, proof of work included; an edited `chain.jsonl` is caught and repaired |
+| File guard | Every 10 minutes the node checks `chain.jsonl` against its checked chain in memory and rewrites it if anything changed it |
+| Checkpoints | Official: blocks 100, 120, 150. Local: every 1200th block once 50 blocks deep. Reorgs deeper than 50 blocks are refused |
+| Auto backups | `<user folder>\FIZZY_BACKUPS`: chain every 10 min, daily copies kept 14 days, checkpoints and pool balances. Lost or edited blocks are restored automatically (pool balances never are) |
+| File lock | `lock\LOCK_FIZZY.bat` blocks changes to program files; `UNLOCK_FIZZY.bat` before updating or signing |
+| Report | `PROTECTION.bat` (node running) shows all of the above |
+
+## Upgrade sign and admin view (2.2.2)
+- Every FIZZY program (node, pool, miner, FIZZY HQ, miner dashboard, explorer, pool page) checks the official FIZZY
+  servers every 10 minutes. If your copy is older than the version they run, a big **UPGRADE TO vX LATEST VERSION OF
+  FIZZYCOIN** sign shows on every dashboard and in every console window. Upgrade and it goes away by itself.
+  Only the official servers count, so nobody else can put up a fake sign.
+- Miners older than 2.2.2 don't have the sign built in, so the official pool sends them the message about once every
+  10 minutes (their window shows it as a "pool error" line, they wait 5 seconds and keep mining). Anyone who looks up
+  their address on the pool page also sees the sign if one of their computers is out of date.
+- FIZZY HQ (the owner's admin page) has one **All miners & nodes** cell: every connected node, every pool miner and
+  every solo miner on your node, each with its version and an "upgrade" flag.
+
 ## Faster syncing (2.1)
 
 Blocks download 500 at a time and the next batch downloads while the current one is checked. Proof-of-work is checked
@@ -90,7 +113,10 @@ finds its fork point with one request. Older 1.0.x nodes still sync with 2.1 nod
 | `fizzyhash.c`, `rx_source/` | Source of the hashing libraries |
 | `fizzy_crypto.py`, `fizzy_ed25519.py` | ChaCha20-Poly1305 and Ed25519, pure Python |
 | `fizzy_verify.py` | Release integrity check |
+| `fizzy_protect.py` | Genesis lock, backups, file guard, protection report |
+| `lock/` | Program-file lock (`LOCK_FIZZY.bat`, `UNLOCK_FIZZY.bat`) |
 | `test_all.py` | Full self-test |
+| `test_protect.py` | Protection self-test (uses your own chain) |
 
 Seed node: `http://fizzycoin-cpu.ddns.net:8645` (backup `http://118.82.143.142:8645`)  
 Official pool: `http://fizzycoin-cpu.ddns.net:8655`

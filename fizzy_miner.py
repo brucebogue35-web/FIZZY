@@ -10,6 +10,8 @@ import time
 import urllib.request
 
 import fizzy_cpu
+import fizzy_notice
+from fizzy_version import VERSION
 import fizzyhash
 import fizzyrx
 
@@ -74,6 +76,12 @@ class ThreadControl:
             print("Threads now %d of %d (set by owner)" % (new, self.ncpu), flush=True)
             return True
         return False
+
+
+def upgrade_tag():
+    """Short reminder on every status line while this miner is older than the latest FIZZY version."""
+    st = fizzy_notice.shared().get()
+    return "  *** %s ***" % st["message"] if st["outdated"] else ""
 
 
 def http(url, data=None):
@@ -288,20 +296,21 @@ def main():
     a.threads = control.value
     print("Thread counter: press + or - in this window (or use FIZZY HQ) to raise or lower threads, 1 to %d." % ncpu, flush=True)
     found = 0
+    fizzy_notice.shared().start(fizzy_notice.print_sign)          # 2.2.2: upgrade sign when out of date
     if a.pool:
         return mine_pool(a, control, vms, order)
     watch = TipWatch(a.node.rstrip("/") + "/tip")
     print("Mining FIZZY (%s) with %d threads to %s" % ("RandomX rx/0" if a.algo == "rx" else "FIZZYHASH", a.threads, a.address))
     while a.blocks == 0 or found < a.blocks:
         try:
-            work = http("%s/work?address=%s&algo=%s" % (a.node, a.address, a.algo))
+            work = http("%s/work?address=%s&algo=%s&v=%s" % (a.node, a.address, a.algo, VERSION))
             if "error" in work:
                 print("node error:", work["error"])
                 return
             watch.arm(bytes.fromhex(work["header"])[4:36].hex())   # the tip this work builds on
             res, hps = mine_once(work, control.value, a.slice, a.algo, vms, order, control, watch)
             print("height %d diff %d  %.0f H/s  threads %d%s" % (work["height"], work["diff"], hps, control.value,
-                                                                 "  (new block on network: fresh work)" if res.get("stale") else ""))
+                                                                 ("  (new block on network: fresh work)" if res.get("stale") else "") + upgrade_tag()))
             if res.get("stale"):
                 continue
             if res:
@@ -327,8 +336,8 @@ def mine_pool(a, control, vms, order):
                                                                     control.value, pool, a.address, worker), flush=True)
     while True:
         try:
-            work = http("%s/pool/work?address=%s&algo=%s&worker=%s" % (pool, a.address, a.algo,
-                                                                     urllib.request.quote(worker)))
+            work = http("%s/pool/work?address=%s&algo=%s&worker=%s&v=%s" % (pool, a.address, a.algo,
+                                                                          urllib.request.quote(worker), VERSION))
             if "error" in work:
                 print("pool error:", work["error"], flush=True)
                 time.sleep(5)
@@ -337,7 +346,7 @@ def mine_pool(a, control, vms, order):
             res, hps = mine_once(work, control.value, a.slice, a.algo, vms, order, control, watch, sender.q)
             print("height %d diff %d  %.0f H/s  threads %d  shares %d ok %d bad %d stale  share-diff %d%s" % (
                 work["height"], work["diff"], hps, control.value, sender.ok, sender.bad, sender.stale, work["share_diff"],
-                "  (new block on network: fresh work)" if res.get("stale") else ""), flush=True)
+                ("  (new block on network: fresh work)" if res.get("stale") else "") + upgrade_tag()), flush=True)
             if a.blocks and sender.blocks >= a.blocks:
                 return
         except Exception as e:

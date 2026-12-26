@@ -45,12 +45,20 @@ OFFICIAL_SIGNER = "FZYe3881b72f7d8de5023518f16eb5d0f1ac69aeaeb"
 CHECKPOINTS = {
     100: "000002da41369d86041269389f1adaaeacacee05cf8815d4c635088ea01ad368",
     120: "00000228a7a129e6571c7c495138faca3bdb582373c74c3b23a8e095923385e6",
+    150: "0000016ade5f2b231b29e13d0331091aae539762fbd587e9243f36676db5b5c9",     # 2.2.2
 } if NETWORK == "mainnet" else {}
 # Deepest automatic reorg a node accepts (blocks). Anything deeper is refused and logged: that is what a
 # 51% / double-spend attack looks like. About a day of blocks at today's rate.
 MAX_REORG = 50
 MAX_TX_BYTES = 1024                 # relay policy: a normal payment is about 400 bytes; bigger ones are not relayed
 BAN_SECONDS = 3600                  # a peer that sends invalid blocks is ignored this long
+
+# ===== 2.2.2 PROTECTION (same as SHAME COIN and CRIM COIN; node policy, not chain rules) =====
+# The official FIZZY genesis block. It commits to DEV_ADDRESS and the 2% / 2% fee law, so a copy with any of
+# those changed has a different genesis and refuses to start (see fizzy_protect.check_genesis).
+MAINNET_GENESIS_HASH = "e3c0171998eff48f1d529bd2d70d6e3fc7c4c27ebdb511229f83b66ab14c1b66"
+AUTO_CHECKPOINT_EVERY = 1200        # every 1200th block becomes a local checkpoint once MAX_REORG blocks deep
+BACKUP_EVERY = 600                  # seconds between automatic backups (to <user folder>/FIZZY_BACKUPS)
 
 # ===== FIZZY LAW =====
 # On mainnet these two fees are law: exactly 2% and 2%. They are written into the genesis block itself
